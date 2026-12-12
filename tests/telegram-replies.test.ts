@@ -1,0 +1,68 @@
+import { PauseError } from "@agboss/core";
+import { describe, expect, it } from "vitest";
+import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
+import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { reply } from "./support/updates.js";
+
+function setup() {
+  const world = new World();
+  world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
+  const one = world.instance();
+  const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
+  const send = (update: object) =>
+    listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
+  return { world, one, send };
+}
+
+describe("a threaded reply answers the pause whose card it replies to", () => {
+  it("resumes with the reply text, as the writer, in the pause's tenant", async () => {
+    const { world, send } = setup();
+    expect(
+      await send(reply({ updateId: 1, fromId: 1001, text: "ok, but only half", replyTo: 101 })),
+    ).toBe(200);
+    expect(world.board.seen).toStrictEqual([
+      {
+        request: { pauseId: PAUSE_A, reply: "ok, but only half" },
+        options: { tenantId: "tenant-1", actor: { id: "1001" } },
+      },
+    ]);
+    expect(world.board.listings[0]).toMatchObject({ externalRef: "100:101", allTenants: true });
+  });
+
+  it("a message that replies to nothing, or to no card of ours, is ignored", async () => {
+    const { world, send } = setup();
+    await send({
+      update_id: 1,
+      message: { message_id: 5, from: { id: 1 }, chat: { id: 100 }, text: "hello" },
+    });
+    await send(reply({ updateId: 2, fromId: 1001, text: "yes", replyTo: 999 }));
+    await send(reply({ updateId: 3, fromId: 1001, text: "yes", replyTo: 101, chatId: 777 }));
+    expect(world.board.seen).toStrictEqual([]);
+  });
+
+  it("a person the target refuses is 403 and nothing is recorded", async () => {
+    const { world, send } = setup();
+    world.board.refuse("2002");
+    expect(await send(reply({ updateId: 1, fromId: 2002, text: "yes", replyTo: 101 }))).toBe(403);
+    expect(world.board.answered).toStrictEqual([]);
+  });
+
+  it("a reply the interpreter cannot read is told so, in the thread, and the pause stays pending", async () => {
+    const { world, one, send } = setup();
+    world.board.fail(new PauseError.UninterpretableReply({ message: "unreadable" }));
+    expect(await send(reply({ updateId: 1, fromId: 1001, text: "maybe?", replyTo: 101 }))).toBe(
+      200,
+    );
+    const [told] = world.telegram.callsOf("sendMessage");
+    expect(told?.params).toMatchObject({ chat_id: "100", reply_parameters: { message_id: 501 } });
+    expect(String(told?.params.text)).not.toContain("maybe?");
+    expect(one.logger.text).not.toContain("maybe?");
+  });
+
+  it("a reply to a card whose pause closed meanwhile is no answer", async () => {
+    const { world, send } = setup();
+    await send(reply({ updateId: 1, fromId: 1001, text: "yes", replyTo: 101 }));
+    await send(reply({ updateId: 2, fromId: 1001, text: "yes again", replyTo: 101 }));
+    expect(world.board.seen).toHaveLength(1);
+  });
+});
