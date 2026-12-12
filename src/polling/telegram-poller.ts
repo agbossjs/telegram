@@ -119,6 +119,7 @@ export class TelegramPoller {
       { offset, timeout, allowed_updates: ALLOWED_UPDATES },
       { signal, timeoutSeconds: timeout + 15 },
     );
+    // Stryker disable next-line ArrayDeclaration: the stand-in item is an unreadable update, skipped exactly as an empty batch is
     return Array.isArray(result) ? (result as readonly unknown[]) : [];
   }
 

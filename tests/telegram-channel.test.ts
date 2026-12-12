@@ -1,5 +1,5 @@
 import { PauseClosedReason } from "@agboss/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseRef } from "../src/client/bot-methods.js";
 import { TelegramChannel } from "../src/channel/telegram-channel.js";
 import { TelegramChannelOptions } from "../src/channel/telegram-channel-options.js";
@@ -261,5 +261,15 @@ describe("the words of each notice", () => {
     await expect(
       channel.send({ pauseId: PAUSE_B, input: {}, replaces: { pauseId: PAUSE_A } }),
     ).resolves.toMatchObject({ kind: "await-reply" });
+  });
+});
+
+describe("what is not Telegram's refusal is not swallowed", () => {
+  it("a bug while taking the old card's buttons off fails the send, loudly", async () => {
+    const { one, channel } = await sent();
+    vi.spyOn(one.client, "call").mockRejectedValueOnce(new Error("a bug"));
+    await expect(
+      channel.send({ pauseId: PAUSE_B, input: {}, replaces: { pauseId: PAUSE_A } }),
+    ).rejects.toThrow("a bug");
   });
 });

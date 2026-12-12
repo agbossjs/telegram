@@ -15,7 +15,7 @@ export const MEMORY_LIMIT = 10_000;
   reason: "Bounded per-pod deliveryId notice-dedupe LRU and pauseId to message map",
 })
 export class TelegramNoticeMemory {
-  readonly #delivered: BoundedMap<true>;
+  readonly #delivered: BoundedMap<null>;
   readonly #messages: BoundedMap<SentMessage>;
 
   constructor(limit = MEMORY_LIMIT) {
@@ -28,7 +28,7 @@ export class TelegramNoticeMemory {
   }
 
   markDelivered(deliveryId: string): void {
-    this.#delivered.set(deliveryId, true);
+    this.#delivered.set(deliveryId, null);
   }
 
   remember(pauseId: string, message: SentMessage): void {

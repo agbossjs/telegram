@@ -80,7 +80,10 @@ export function telegramWebhookListener(
     handler: (req, res) => {
       const work: Promise<void> = serve(req, res)
         .catch(() => undefined)
-        .finally(() => running.delete(work));
+        .finally(() => {
+          // Stryker disable next-line CallExpression: forgetting a finished request only frees memory; settled() waits on the same promises either way
+          running.delete(work);
+        });
       running.add(work);
     },
     handle,

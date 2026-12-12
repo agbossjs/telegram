@@ -40,7 +40,7 @@ const SEEN_LIMIT = 10_000;
  * `from.id`. An update whose `update_id` was handled (or is being handled) is answered `Settled` without a call.
  */
 export class TelegramUpdateHandler {
-  readonly #seen = new BoundedMap<true>(SEEN_LIMIT);
+  readonly #seen = new BoundedMap<null>(SEEN_LIMIT);
 
   constructor(
     private readonly app: TelegramApp,
@@ -52,7 +52,7 @@ export class TelegramUpdateHandler {
   async handle(update: TelegramUpdate): Promise<UpdateStatus> {
     const key = String(update.updateId);
     if (this.#seen.has(key)) return UpdateStatus.Settled;
-    this.#seen.set(key, true);
+    this.#seen.set(key, null);
     try {
       return await this.#dispatch(update);
     } catch (error) {
@@ -73,12 +73,12 @@ export class TelegramUpdateHandler {
   }
 
   async #click(click: CallbackQuery): Promise<UpdateStatus> {
-    const data = decodeCallback(click.data);
-    const decision = data === undefined ? undefined : this.#decisionOf(data);
-    if (data === undefined || decision === undefined || !this.#isAllowed(click.chatId)) {
+    const button = this.#buttonOf(click);
+    if (button === undefined) {
       await this.#toast(click.id, "This button is not valid.");
       return UpdateStatus.Ignored;
     }
+    const { data, decision } = button;
     const pause = await this.#find({ pauseId: data.pauseId });
     if (pause?.pauseId !== data.pauseId) {
       await this.#toast(click.id, "This request is already answered or closed.");
@@ -91,6 +91,18 @@ export class TelegramUpdateHandler {
     const status = await this.#resume(pause, { decision: decision.value }, click.fromId);
     await this.#toast(click.id, toastOf(status));
     return status;
+  }
+
+  /** What a click's button stands for; `undefined` for a text that is none of ours, a choice we lack, a chat not allowed. */
+  #buttonOf(
+    click: CallbackQuery,
+  ): { data: CallbackData; decision: { value: unknown } } | undefined {
+    const data = decodeCallback(click.data);
+    if (data === undefined) return undefined;
+    const decision = this.#decisionOf(data);
+    return decision === undefined || !this.#isAllowed(click.chatId)
+      ? undefined
+      : { data, decision };
   }
 
   /** The click came from the card this pause was posted as, and the pause is of the tenant this bot serves. */
@@ -141,7 +153,7 @@ export class TelegramUpdateHandler {
     pause: ListedPause & { readonly pauseId: string },
     answer: { readonly decision: unknown } | { readonly reply: string },
     fromId: number,
-  ): Promise<UpdateStatus> {
+  ): Promise<Answered> {
     const { pauseId } = pause;
     const request: ResumeRequest =
       "decision" in answer
@@ -181,7 +193,10 @@ export class TelegramUpdateHandler {
   }
 }
 
-function toastOf(status: UpdateStatus): string {
+/** What `app.resume` can come to: an answer recorded, a pause already closed, a person refused. */
+type Answered = UpdateStatus.Applied | UpdateStatus.Settled | UpdateStatus.Refused;
+
+function toastOf(status: Answered): string {
   switch (status) {
     case UpdateStatus.Applied:
       return "Recorded.";
@@ -189,8 +204,6 @@ function toastOf(status: UpdateStatus): string {
       return "This request is already answered or closed.";
     case UpdateStatus.Refused:
       return "You may not answer this request.";
-    case UpdateStatus.Ignored:
-      return "This button is not valid.";
   }
 }
 

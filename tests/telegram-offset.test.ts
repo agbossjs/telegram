@@ -205,6 +205,7 @@ describe("the leader", () => {
     const release = world.board.hold();
     world.board.fail(new Error("down"), 5);
     world.telegram.enqueue(approve(1, PAUSE_A));
+    world.telegram.enqueue(approve(2, PAUSE_A));
     const { handle } = start(world);
     await vi.waitFor(() => {
       expect(world.board.seen).toHaveLength(1);
@@ -213,6 +214,7 @@ describe("the leader", () => {
     release();
     await stopping;
     expect(world.board.seen).toHaveLength(1);
+    expect(world.telegram.confirmedOffset).toBe(0); // nothing was handled, so nothing is confirmed
   });
 });
 

@@ -2,6 +2,7 @@ import type { AwaitReplyOutcome, PauseClosedReason } from "@agboss/core";
 import { ChannelOutcome } from "@agboss/core";
 import { editMessage, refOf, sendMessage, stripButtons } from "../client/bot-methods.js";
 import type { SentMessage } from "../client/bot-methods.js";
+import { TelegramApiError } from "../client/telegram-api-error.js";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
 import { keyboardOf, renderCard, type CardSubject } from "./card.js";
 import { closedStatus } from "./status.js";
@@ -115,8 +116,9 @@ export class TelegramChannel {
     if (at === undefined) return;
     try {
       await stripButtons(this.client, at);
-    } catch {
+    } catch (error) {
       // best effort: Telegram may refuse the edit (a card too old to edit), and the replaced pause is closed anyway
+      if (!(error instanceof TelegramApiError)) throw error;
     }
   }
 }
