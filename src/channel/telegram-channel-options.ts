@@ -1,0 +1,47 @@
+import { isChoiceKey } from "../codec/callback-data.js";
+
+/** One extra button of a card: a custom answer of an `@ExternalTask` (or a refusal with a reason). */
+export interface TelegramChoice {
+  /** Names the button in its `callback_data`: 1-35 of `A-Za-z0-9_-`, unique. */
+  readonly key: string;
+  /** What the button says. */
+  readonly label: string;
+  /** What `app.resume` answers the pause with when it is tapped. */
+  readonly decision: unknown;
+}
+
+export interface TelegramChannelInit {
+  /** Where cards go when a pause names no assignee: a chat id (`-1001234`) or `@channelname`. */
+  readonly chatId?: string;
+  /** Buttons after Approve and Reject, one row each. */
+  readonly choices?: readonly TelegramChoice[];
+}
+
+const CHAT = /^(-?\d+|@\w+)$/;
+
+/** Where a channel sends and which buttons its cards have; checked once, when it is built. */
+export class TelegramChannelOptions {
+  readonly chatId?: string;
+  readonly choices: readonly TelegramChoice[];
+
+  constructor(init: TelegramChannelInit = {}) {
+    if (init.chatId !== undefined && !CHAT.test(init.chatId))
+      throw new Error("TelegramChannelOptions: chatId is a number or @name");
+    const keys = new Set<string>();
+    for (const choice of init.choices ?? []) {
+      if (!isChoiceKey(choice.key) || keys.has(choice.key))
+        throw new Error("TelegramChannelOptions: a choice key is unique, 1-35 of A-Za-z0-9_-");
+      keys.add(choice.key);
+    }
+    if (init.chatId !== undefined) this.chatId = init.chatId;
+    this.choices = init.choices ?? [];
+  }
+
+  /** Where `assignees` say a card goes: the first assignee that is a chat, else the default chat. */
+  chatOf(assignees: readonly string[] | undefined): string {
+    const chat = assignees?.find((assignee) => CHAT.test(assignee)) ?? this.chatId;
+    if (chat === undefined)
+      throw new Error("TelegramChannel: no chatId and no assignee that is a chat");
+    return chat;
+  }
+}

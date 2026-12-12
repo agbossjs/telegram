@@ -1,0 +1,123 @@
+import type { AwaitReplyOutcome, PauseClosedReason } from "@agboss/core";
+import { ChannelOutcome } from "@agboss/core";
+import { editMessage, refOf, sendMessage, stripButtons } from "../client/bot-methods.js";
+import type { SentMessage } from "../client/bot-methods.js";
+import { TelegramApiClient } from "../client/telegram-api-client.js";
+import { TelegramApiError } from "../client/telegram-api-error.js";
+import { keyboardOf, renderCard, type CardSubject } from "./card.js";
+import { closedStatus } from "./status.js";
+import { TelegramChannelOptions } from "./telegram-channel-options.js";
+import { TelegramNoticeMemory } from "./telegram-notice-memory.js";
+
+/** What `send` is asked, as the transport reads it (a `ChannelAsk` of any target is one). */
+export interface TelegramAsk extends CardSubject {
+  readonly pauseId: string;
+  readonly assignees?: readonly string[];
+  readonly replaces?: { readonly pauseId: string };
+}
+
+/** Every notice: the pause, what it asked, and the id a redelivery repeats. */
+export interface TelegramNotice extends CardSubject {
+  readonly pauseId: string;
+  readonly deliveryId: string;
+}
+
+/**
+ * The transport half of a `@Channel`: cards with inline buttons out, status edits back. It is not decorated — a project
+ * binds it to its target with a subclass, which keeps the dependencies:
+ *
+ * `@Channel({ name, target: RefundApproval, ttl, deps: [TelegramApiClient, TelegramNoticeMemory, TelegramChannelOptions] }) class RefundTelegram extends TelegramChannel {}`
+ *
+ * Each notice edits the card once per `deliveryId`; an edit that changes nothing is a success (Telegram's
+ * `message is not modified`), so a redelivery to another pod is harmless too.
+ */
+export class TelegramChannel {
+  constructor(
+    protected readonly client: TelegramApiClient,
+    protected readonly memory: TelegramNoticeMemory,
+    protected readonly options: TelegramChannelOptions,
+  ) {}
+
+  async send(ask: TelegramAsk): Promise<AwaitReplyOutcome> {
+    if (ask.replaces !== undefined) await this.#takeButtonsOff(ask.replaces.pauseId);
+    const sent = await sendMessage(
+      this.client,
+      this.options.chatOf(ask.assignees),
+      renderCard(ask),
+      {
+        keyboard: keyboardOf(ask.pauseId, this.options.choices),
+      },
+    );
+    this.memory.remember(ask.pauseId, sent);
+    return ChannelOutcome.awaitReply({ externalRef: refOf(sent) });
+  }
+
+  onPauseClosed(
+    event: TelegramNotice & { readonly reason: PauseClosedReason; readonly answer?: unknown },
+  ): Promise<void> {
+    return this.#once(event, (at) =>
+      editMessage(this.client, at, renderCard(event, closedStatus(event.reason, event.answer))),
+    );
+  }
+
+  onPauseTimeoutChanged(event: TelegramNotice & { readonly expiresAt?: Date }): Promise<void> {
+    const due = event.expiresAt === undefined ? "No deadline now" : "Deadline changed";
+    return this.#once(event, (at) => this.#keepOpen(event, at, due));
+  }
+
+  onPauseExpiring(event: TelegramNotice & { readonly expiresAt: Date }): Promise<void> {
+    return this.#once(event, (at) => this.#keepOpen(event, at, "Expiring soon"));
+  }
+
+  onPauseReassigned(
+    event: TelegramNotice & { readonly previousChannel: string; readonly channel: string },
+  ): Promise<void> {
+    return this.#once(event, (at) =>
+      event.channel === event.previousChannel
+        ? this.#keepOpen(event, at, "Reassigned")
+        : editMessage(this.client, at, renderCard(event, "Reassigned to another channel")),
+    );
+  }
+
+  onPauseAnswerNotTaken(event: TelegramNotice): Promise<void> {
+    return this.#once(event, (at) =>
+      editMessage(this.client, at, renderCard(event, "Answer not applied: the run ended first")),
+    );
+  }
+
+  onPauseJoinFailed(event: TelegramNotice & { readonly errorCode: string }): Promise<void> {
+    return this.#once(event, (at) =>
+      editMessage(this.client, at, renderCard(event, `Step failed: ${event.errorCode}`)),
+    );
+  }
+
+  /** The card again, its buttons kept, with a status line. */
+  #keepOpen(event: TelegramNotice, at: SentMessage, status: string): Promise<void> {
+    return editMessage(
+      this.client,
+      at,
+      renderCard(event, status),
+      keyboardOf(event.pauseId, this.options.choices),
+    );
+  }
+
+  /** One edit per delivery: told again, the card is not edited again. */
+  async #once(event: TelegramNotice, edit: (at: SentMessage) => Promise<void>): Promise<void> {
+    if (this.memory.hasDelivered(event.deliveryId)) return;
+    const at = this.memory.messageOf(event.pauseId);
+    if (at === undefined) return; // another pod sent it: that pod's redelivery edits it
+    await edit(at);
+    this.memory.markDelivered(event.deliveryId);
+  }
+
+  /** The replaced pause's card loses its buttons; it answers nothing any more, so a miss is only untidy. */
+  async #takeButtonsOff(pauseId: string): Promise<void> {
+    const at = this.memory.messageOf(pauseId);
+    if (at === undefined) return;
+    try {
+      await stripButtons(this.client, at);
+    } catch (error) {
+      if (!(error instanceof TelegramApiError)) throw error;
+    }
+  }
+}
