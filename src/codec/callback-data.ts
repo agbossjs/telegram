@@ -64,8 +64,8 @@ function withKey(
 
 /** The `agb:<action>:<id>[:<key>]` text one of our buttons carries; `undefined` for anything else (fail closed). */
 export function decodeCallback(text: string): CallbackData | undefined {
-  const [prefix, name = "", packed, key, ...rest] = text.split(":");
-  const action = ACTIONS.get(name);
+  const [prefix, name, packed, key, ...rest] = text.split(":");
+  const action = ACTIONS.get(String(name));
   const pauseId = unpacked(packed);
   if (prefix !== PREFIX || rest.length > 0 || action === undefined || pauseId === undefined)
     return undefined;

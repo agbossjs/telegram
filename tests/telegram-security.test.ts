@@ -175,7 +175,9 @@ describe("a button is bound to the pause it answers", () => {
     });
     const data = (key: string) =>
       encodeCallback({ action: CallbackAction.Choice, pauseId: PAUSE_A, key });
-    await send(listener, click({ updateId: 1, fromId: 1001, data: data("other") }), SECRET);
+    expect(
+      await send(listener, click({ updateId: 1, fromId: 1001, data: data("other") }), SECRET),
+    ).toBe(200);
     expect(world.board.seen).toStrictEqual([]);
     await send(listener, click({ updateId: 2, fromId: 1001, data: data("hold") }), SECRET);
     expect(world.board.seen[0]?.request).toStrictEqual({

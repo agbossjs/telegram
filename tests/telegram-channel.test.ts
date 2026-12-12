@@ -211,3 +211,55 @@ describe("what the card says as the pause moves on", () => {
     expect(world.telegram.sent).toHaveLength(3);
   });
 });
+
+describe("the words of each notice", () => {
+  const textOf = (world: World, n = 0): string =>
+    String(world.telegram.callsOf("editMessageText")[n]?.params.text);
+
+  it("a deadline that changed, or went", async () => {
+    const { world, channel } = await sent();
+    await channel.onPauseTimeoutChanged({
+      ...notice(PAUSE_A, "d-1"),
+      expiresAt: new Date("2026-02-01T00:00:00Z"),
+    });
+    await channel.onPauseTimeoutChanged(notice(PAUSE_A, "d-2"));
+    expect(textOf(world, 0)).toContain("<b>Deadline changed</b>");
+    expect(textOf(world, 1)).toContain("<b>No deadline now</b>");
+  });
+
+  it("a reminder, a reassignment in place and to another channel, a lost answer, a failed join", async () => {
+    const { world, channel } = await sent();
+    await channel.onPauseExpiring({
+      ...notice(PAUSE_A, "d-1"),
+      expiresAt: new Date("2026-02-01T00:00:00Z"),
+    });
+    await channel.onPauseReassigned({
+      ...notice(PAUSE_A, "d-2"),
+      previousChannel: "c",
+      channel: "c",
+    });
+    await channel.onPauseReassigned({
+      ...notice(PAUSE_A, "d-3"),
+      previousChannel: "c",
+      channel: "d",
+    });
+    await channel.onPauseAnswerNotTaken(notice(PAUSE_A, "d-4"));
+    await channel.onPauseJoinFailed({ ...notice(PAUSE_A, "d-5"), errorCode: "step.pause-expired" });
+    const texts = world.telegram.callsOf("editMessageText").map((call) => String(call.params.text));
+    expect(texts.map((text) => text.split("\n").at(-1))).toStrictEqual([
+      "<b>Expiring soon</b>",
+      "<b>Reassigned</b>",
+      "<b>Reassigned to another channel</b>",
+      "<b>Answer not applied: the run ended first</b>",
+      "<b>Step failed: step.pause-expired</b>",
+    ]);
+  });
+
+  it("a card whose strip Telegram refuses does not stop the new card", async () => {
+    const { world, channel } = await sent();
+    world.telegram.failOnce("editMessageReplyMarkup", 400, "can't be edited");
+    await expect(
+      channel.send({ pauseId: PAUSE_B, input: {}, replaces: { pauseId: PAUSE_A } }),
+    ).resolves.toMatchObject({ kind: "await-reply" });
+  });
+});

@@ -7,11 +7,18 @@ type Slot = { -readonly [K in keyof RateLimitLease]: RateLimitLease[K] } & { tok
 
 /** `RateLimitRepository`'s slots on a virtual clock, shared by every instance of a test: the store the pollers contend on. */
 export class FakeRateLimits extends RateLimitRepository {
-  #state: { slots: Map<string, Slot[]>; tokens: number; isDown: boolean; acquisitions: number } = {
+  #state: {
+    slots: Map<string, Slot[]>;
+    tokens: number;
+    isDown: boolean;
+    acquisitions: number;
+    renewals: number;
+  } = {
     slots: new Map<string, Slot[]>(),
     tokens: 0,
     isDown: false,
     acquisitions: 0,
+    renewals: 0,
   };
 
   constructor(
@@ -35,6 +42,11 @@ export class FakeRateLimits extends RateLimitRepository {
   /** Every acquisition any instance made. */
   get acquisitions(): number {
     return this.#state.acquisitions;
+  }
+
+  /** Every renewal any instance asked for. */
+  get renewals(): number {
+    return this.#state.renewals;
   }
 
   /** The store forgets the slots under `key` (an expiry the holders did not see). */
@@ -76,6 +88,7 @@ export class FakeRateLimits extends RateLimitRepository {
   }
 
   renew(held: RateLimitLease, lease: Milliseconds): Promise<boolean> {
+    this.#state.renewals += 1;
     if (this.#state.isDown) return Promise.reject(new Error("the store is down"));
     const slot = this.#live(held.key).find((one) => one.slotId === held.slotId);
     if (slot === undefined) return Promise.resolve(false);

@@ -42,6 +42,7 @@ export class FakeTelegram {
   readonly #shown = new Map<string, Shown>();
   readonly #wake = new Set<() => void>();
   readonly #failures = new Map<string, Response[]>();
+  readonly #answers = new Map<string, unknown[]>();
 
   constructor(readonly token = "123456:fake-token_ABC") {}
 
@@ -57,6 +58,11 @@ export class FakeTelegram {
       ...(this.#failures.get(method) ?? []),
       failure(status, description, extra),
     ]);
+  }
+
+  /** The next call of `method` answers `result` as its result. */
+  answerOnce(method: string, result: unknown): void {
+    this.#answers.set(method, [...(this.#answers.get(method) ?? []), result]);
   }
 
   get confirmedOffset(): number {
@@ -97,10 +103,18 @@ export class FakeTelegram {
     if (token !== this.token || method === undefined) return failure(401, "Unauthorized");
     const params = paramsOf(init?.body);
     this.calls.push({ method, params });
-    const failed = this.#failures.get(method)?.shift();
-    if (failed !== undefined) return failed;
+    const scripted = this.#scripted(method);
+    if (scripted !== undefined) return scripted;
     return this.#serve(method, params, init?.signal ?? undefined);
   };
+
+  /** What `failOnce` or `answerOnce` scripted for this call, if anything. */
+  #scripted(method: string): Response | undefined {
+    const failed = this.#failures.get(method)?.shift();
+    if (failed !== undefined) return failed;
+    const answers = this.#answers.get(method) ?? [];
+    return answers.length === 0 ? undefined : json(200, { ok: true, result: answers.shift() });
+  }
 
   async #serve(
     method: string,

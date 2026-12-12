@@ -24,8 +24,18 @@ export class FakeBoard {
   readonly listings: AllTenantsQuery[] = [];
   readonly #open = new Map<string, BoardPause>();
   readonly #refused = new Set<string>();
+  #gate: Promise<void> | undefined;
   #failures = 0;
   #failure: Error | undefined;
+
+  /** Holds every resume until the returned function is called (an answer in flight). */
+  hold(): () => void {
+    let release: () => void = () => undefined;
+    this.#gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return release;
+  }
 
   /** The next `times` resumes throw `error` (an outage). */
   fail(error: Error, times = 1): void {
@@ -55,16 +65,17 @@ export class FakeBoard {
     return Promise.resolve({ items: found.map(listed) });
   }
 
-  resume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {
+  async resume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {
     this.seen.push({ request, options });
+    await this.#gate;
     if (this.#failure !== undefined && this.#failures > 0) {
       this.#failures -= 1;
-      return Promise.reject(this.#failure);
+      throw this.#failure;
     }
     const refusal = this.#refusalOf(request, options);
-    if (refusal !== undefined) return Promise.reject(refusal);
+    if (refusal !== undefined) throw refusal;
     this.#open.delete(request.pauseId);
-    return Promise.resolve({});
+    return {};
   }
 
   /** Why the core would refuse this answer; `undefined` when it records it. */

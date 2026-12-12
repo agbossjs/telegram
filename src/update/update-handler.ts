@@ -8,7 +8,7 @@ import type { CallbackData } from "../codec/callback-data.js";
 import { codeOf } from "../support/error-code.js";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { TelegramLog } from "../support/telegram-log.js";
-import { BoundedSet } from "./bounded-set.js";
+import { BoundedMap } from "./bounded-map.js";
 import type { CallbackQuery, TelegramUpdate, TextMessage } from "./telegram-update.js";
 
 /** What became of one update. */
@@ -40,7 +40,7 @@ const SEEN_LIMIT = 10_000;
  * `from.id`. An update whose `update_id` was handled (or is being handled) is answered `Settled` without a call.
  */
 export class TelegramUpdateHandler {
-  readonly #seen = new BoundedSet(SEEN_LIMIT);
+  readonly #seen = new BoundedMap<true>(SEEN_LIMIT);
 
   constructor(
     private readonly app: TelegramApp,
@@ -52,7 +52,7 @@ export class TelegramUpdateHandler {
   async handle(update: TelegramUpdate): Promise<UpdateStatus> {
     const key = String(update.updateId);
     if (this.#seen.has(key)) return UpdateStatus.Settled;
-    this.#seen.add(key);
+    this.#seen.set(key, true);
     try {
       return await this.#dispatch(update);
     } catch (error) {
@@ -89,18 +89,15 @@ export class TelegramUpdateHandler {
       return UpdateStatus.Ignored;
     }
     const status = await this.#resume(pause, { decision: decision.value }, click.fromId);
-    await this.#toast(click.id, TOASTS[status]);
+    await this.#toast(click.id, toastOf(status));
     return status;
   }
 
   /** The click came from the card this pause was posted as, and the pause is of the tenant this bot serves. */
   #isBound(pause: ListedPause, click: CallbackQuery): boolean {
     if (!this.#isTenant(pause)) return false;
-    return (
-      click.chatId !== undefined &&
-      click.messageId !== undefined &&
-      pause.externalRef === `${String(click.chatId)}:${String(click.messageId)}`
-    );
+    // a click with no chat or message spells "undefined:…", which no card's reference does
+    return pause.externalRef === `${String(click.chatId)}:${String(click.messageId)}`;
   }
 
   #isTenant(pause: ListedPause): boolean {
@@ -130,21 +127,22 @@ export class TelegramUpdateHandler {
     return choice === undefined ? undefined : { value: choice.decision };
   }
 
+  /** The pause the query names, with the id it can be answered by (a listing that shows none is no pause here). */
   async #find(
     query: { pauseId: string } | { externalRef: string },
-  ): Promise<ListedPause | undefined> {
+  ): Promise<(ListedPause & { readonly pauseId: string }) | undefined> {
     const page = await this.app.listPauses({ allTenants: true, includePauseIds: true, ...query });
-    return page.items[0];
+    const [found] = page.items;
+    return found?.pauseId === undefined ? undefined : { ...found, pauseId: found.pauseId };
   }
 
   /** Answers `pause` as Telegram user `fromId`, in the tenant the pause itself names. */
   async #resume(
-    pause: ListedPause,
+    pause: ListedPause & { readonly pauseId: string },
     answer: { readonly decision: unknown } | { readonly reply: string },
     fromId: number,
   ): Promise<UpdateStatus> {
-    const pauseId = pause.pauseId;
-    if (pauseId === undefined) return UpdateStatus.Ignored;
+    const { pauseId } = pause;
     const request: ResumeRequest =
       "decision" in answer
         ? { pauseId, decision: answer.decision }
@@ -183,12 +181,18 @@ export class TelegramUpdateHandler {
   }
 }
 
-const TOASTS: Readonly<Record<UpdateStatus, string>> = {
-  [UpdateStatus.Applied]: "Recorded.",
-  [UpdateStatus.Settled]: "This request is already answered or closed.",
-  [UpdateStatus.Ignored]: "This button is not valid.",
-  [UpdateStatus.Refused]: "You may not answer this request.",
-};
+function toastOf(status: UpdateStatus): string {
+  switch (status) {
+    case UpdateStatus.Applied:
+      return "Recorded.";
+    case UpdateStatus.Settled:
+      return "This request is already answered or closed.";
+    case UpdateStatus.Refused:
+      return "You may not answer this request.";
+    case UpdateStatus.Ignored:
+      return "This button is not valid.";
+  }
+}
 
 const isClosed = (error: unknown): boolean =>
   error instanceof PauseError.Closed ||

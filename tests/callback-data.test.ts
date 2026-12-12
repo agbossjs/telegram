@@ -76,6 +76,37 @@ describe("callback_data", () => {
     expect(decodeCallback(`${choice}${"x".repeat(40)}`)).toBeUndefined();
   });
 
+  it("refuses an id that is not exactly 32 hex, on either side", () => {
+    for (const bad of [`x${ID}`, `${ID}0`, ID.slice(1)])
+      expect(() => encodeCallback({ action: CallbackAction.Approve, pauseId: bad })).toThrow(
+        /32 hex/,
+      );
+  });
+
+  it("names each way a text is not ours, with a real id", () => {
+    const packed = "ASNFZ4mrze8BI0VniavN7w";
+    const want = { action: CallbackAction.Approve, pauseId: ID };
+    expect(decodeCallback(`agb:a:${packed}`)).toStrictEqual(want);
+    for (const bad of [
+      `xyz:a:${packed}`,
+      `agb:z:${packed}`,
+      `agb:a:${packed}:k`,
+      `agb:c:${packed}`,
+      `agb:c:${packed}:`,
+      `agb:c:${packed}:a b`,
+      `agb:c:${packed}:k:more`,
+      `agb:r:${packed}:a:b`,
+      "agb",
+      "agb:a",
+    ])
+      expect(decodeCallback(bad), bad).toBeUndefined();
+    expect(decodeCallback(`agb:c:${packed}:k`)).toStrictEqual({
+      action: "c",
+      pauseId: ID,
+      key: "k",
+    });
+  });
+
   it("knows which keys a choice may have", () => {
     expect([
       isChoiceKey("hold-1_x"),

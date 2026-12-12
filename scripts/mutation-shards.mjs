@@ -23,6 +23,7 @@ export const SHARDS = {
       "tests/telegram-security.test.ts",
       "tests/telegram-replies.test.ts",
       "tests/telegram-binding.test.ts",
+      "tests/telegram-handler.test.ts",
       "tests/update-parse.test.ts",
       "tests/callback-data.test.ts",
       "tests/telegram-channel.contract.test.ts",
@@ -34,13 +35,14 @@ export const SHARDS = {
     timeoutMS: 60_000,
     mutate: [
       "src/polling/*.ts",
-      "src/update/bounded-set.ts",
+      "src/update/bounded-map.ts",
       "src/channel/telegram-notice-memory.ts",
       "src/channel/telegram-channel.ts",
       "src/channel/status.ts",
     ],
     tests: [
       "tests/telegram-polling.test.ts",
+      "tests/telegram-offset.test.ts",
       "tests/telegram-channel.test.ts",
       "tests/telegram-channel.contract.test.ts",
     ],

@@ -56,32 +56,33 @@ export class TelegramPoller {
 
   /** Polls until stopped or the lease is lost; then confirms what was handled and frees the slot. */
   async #lead(): Promise<void> {
-    const leading = new AbortController();
-    const stopLeading = (): void => {
-      leading.abort();
-    };
-    this.#stop.signal.addEventListener("abort", stopLeading, { once: true });
+    const ending = new AbortController();
+    const signal = AbortSignal.any([this.#stop.signal, ending.signal]);
     const slot = { isHeld: true };
-    const renewing = this.#renew(leading, slot);
+    const renewing = this.#renew(signal, () => {
+      slot.isHeld = false;
+      ending.abort();
+    });
     let offset: number | undefined;
     try {
-      while (!leading.signal.aborted) offset = await this.#poll(offset, leading.signal);
+      while (!signal.aborted) offset = await this.#poll(offset, signal);
     } finally {
-      leading.abort();
-      this.#stop.signal.removeEventListener("abort", stopLeading);
+      // Stryker disable next-line CallExpression: defensive — every error of a poll is caught, so the loop ends only by the signal; this ends the renewals should that ever change
+      ending.abort();
       await renewing;
       if (slot.isHeld) await this.#confirm(offset);
       await this.lease.release();
     }
   }
 
-  async #renew(leading: AbortController, slot: { isHeld: boolean }): Promise<void> {
-    while (!leading.signal.aborted) {
-      await this.clock.sleep(RENEW_EVERY, leading.signal);
-      if (isAborted(leading.signal)) return;
+  /** Renews the slot every few seconds; a renewal that finds it gone (or expired) ends the leading. */
+  async #renew(signal: AbortSignal, onLost: () => void): Promise<void> {
+    while (!signal.aborted) {
+      await this.clock.sleep(RENEW_EVERY, signal);
+      if (isAborted(signal)) return;
+      // a store that fails to answer is not a lost slot: the slot's own expiry decides
       if (await this.lease.renew().catch(() => true)) continue;
-      slot.isHeld = false;
-      leading.abort();
+      onLost();
     }
   }
 
@@ -114,7 +115,8 @@ export class TelegramPoller {
   ): Promise<readonly unknown[]> {
     const result = await this.client.call(
       "getUpdates",
-      { ...(offset === undefined ? {} : { offset }), timeout, allowed_updates: ALLOWED_UPDATES },
+      // an undefined offset is left out of the JSON: the first call asks for everything unconfirmed
+      { offset, timeout, allowed_updates: ALLOWED_UPDATES },
       { signal, timeoutSeconds: timeout + 15 },
     );
     return Array.isArray(result) ? (result as readonly unknown[]) : [];

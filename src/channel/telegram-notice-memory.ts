@@ -1,8 +1,9 @@
 import { AllowInProcessState, Injectable } from "@agboss/core";
-import { BoundedSet } from "../update/bounded-set.js";
 import type { SentMessage } from "../client/bot-methods.js";
+import { BoundedMap } from "../update/bounded-map.js";
 
-const LIMIT = 10_000;
+/** How many cards and notices a pod remembers. */
+export const MEMORY_LIMIT = 10_000;
 
 /**
  * What one pod remembers of its cards: the message each pause was sent as, and the notices it has told Telegram of.
@@ -14,24 +15,24 @@ const LIMIT = 10_000;
   reason: "Bounded per-pod deliveryId notice-dedupe LRU and pauseId to message map",
 })
 export class TelegramNoticeMemory {
-  readonly #delivered = new BoundedSet(LIMIT);
-  readonly #messages = new Map<string, SentMessage>();
+  readonly #delivered: BoundedMap<true>;
+  readonly #messages: BoundedMap<SentMessage>;
+
+  constructor(limit = MEMORY_LIMIT) {
+    this.#delivered = new BoundedMap(limit);
+    this.#messages = new BoundedMap(limit);
+  }
 
   hasDelivered(deliveryId: string): boolean {
     return this.#delivered.has(deliveryId);
   }
 
   markDelivered(deliveryId: string): void {
-    this.#delivered.add(deliveryId);
+    this.#delivered.set(deliveryId, true);
   }
 
   remember(pauseId: string, message: SentMessage): void {
-    this.#messages.delete(pauseId);
     this.#messages.set(pauseId, message);
-    for (const oldest of this.#messages.keys()) {
-      if (this.#messages.size <= LIMIT) break;
-      this.#messages.delete(oldest);
-    }
   }
 
   messageOf(pauseId: string): SentMessage | undefined {
