@@ -1,0 +1,178 @@
+import { PauseError } from "@agboss/core";
+import type { ListedPause, ResumeRequest } from "@agboss/core";
+import { answerCallback, sendMessage } from "../client/bot-methods.js";
+import { TelegramApiClient } from "../client/telegram-api-client.js";
+import { TelegramApiError } from "../client/telegram-api-error.js";
+import type { TelegramChoice } from "../channel/telegram-channel-options.js";
+import { CallbackAction, decodeCallback } from "../codec/callback-data.js";
+import type { CallbackData } from "../codec/callback-data.js";
+import type { TelegramApp } from "../support/telegram-app.js";
+import type { TelegramLog } from "../support/telegram-log.js";
+import { BoundedSet } from "./bounded-set.js";
+import type { CallbackQuery, TelegramUpdate, TextMessage } from "./telegram-update.js";
+
+/** What became of one update. */
+export enum UpdateStatus {
+  /** The pause was answered by it. */
+  Applied = "applied",
+  /** The pause is closed, gone, or the update was seen before: nothing to do. */
+  Settled = "settled",
+  /** Not for us, or not readable: dropped. */
+  Ignored = "ignored",
+  /** The person may not answer this pause: nothing was recorded. */
+  Refused = "refused",
+}
+
+export interface UpdateHandlerOptions {
+  /** The decisions of the extra buttons, as the channel was given them. */
+  readonly choices?: readonly TelegramChoice[];
+  /** When given, only clicks and replies in these chats count (a group the bot was added to by mistake does not). */
+  readonly allowedChatIds?: readonly number[];
+}
+
+const SEEN_LIMIT = 10_000;
+
+/**
+ * What an update does to a pause, the same for the webhook and the poller. A button names its pause by id and nothing
+ * else: the tenant is read from the pause itself, the decision from the button's action, the actor from Telegram's own
+ * `from.id`. An update whose `update_id` was handled (or is being handled) is answered `Settled` without a call.
+ */
+export class TelegramUpdateHandler {
+  readonly #seen = new BoundedSet(SEEN_LIMIT);
+
+  constructor(
+    private readonly app: TelegramApp,
+    private readonly client: TelegramApiClient,
+    private readonly log: TelegramLog,
+    private readonly options: UpdateHandlerOptions = {},
+  ) {}
+
+  async handle(update: TelegramUpdate): Promise<UpdateStatus> {
+    const key = String(update.updateId);
+    if (this.#seen.has(key)) return UpdateStatus.Settled;
+    this.#seen.add(key);
+    try {
+      return await this.#dispatch(update);
+    } catch (error) {
+      this.#seen.delete(key); // a failure is retried, by Telegram or by the poller
+      throw error;
+    }
+  }
+
+  async #dispatch(update: TelegramUpdate): Promise<UpdateStatus> {
+    if (update.callback !== undefined) return this.#click(update.callback);
+    if (update.message !== undefined) return this.#reply(update.message);
+    return UpdateStatus.Ignored;
+  }
+
+  #isAllowed(chatId: number | undefined): boolean {
+    const allowed = this.options.allowedChatIds;
+    return allowed === undefined || (chatId !== undefined && allowed.includes(chatId));
+  }
+
+  async #click(click: CallbackQuery): Promise<UpdateStatus> {
+    const data = decodeCallback(click.data);
+    const decision = data === undefined ? undefined : this.#decisionOf(data);
+    if (data === undefined || decision === undefined || !this.#isAllowed(click.chatId)) {
+      await this.#toast(click.id, "This button is not valid.");
+      return UpdateStatus.Ignored;
+    }
+    const pause = await this.#find({ pauseId: data.pauseId });
+    if (pause?.pauseId !== data.pauseId) {
+      await this.#toast(click.id, "This request is already answered or closed.");
+      return UpdateStatus.Settled;
+    }
+    const status = await this.#resume(pause, { decision: decision.value }, click.fromId);
+    await this.#toast(click.id, TOASTS[status]);
+    return status;
+  }
+
+  async #reply(message: TextMessage): Promise<UpdateStatus> {
+    if (message.replyToMessageId === undefined || !this.#isAllowed(message.chatId))
+      return UpdateStatus.Ignored;
+    const ref = `${String(message.chatId)}:${String(message.replyToMessageId)}`;
+    const pause = await this.#find({ externalRef: ref });
+    if (pause === undefined) return UpdateStatus.Ignored;
+    try {
+      return await this.#resume(pause, { reply: message.text }, message.fromId);
+    } catch (error) {
+      if (!(error instanceof PauseError.UninterpretableReply)) throw error;
+      await this.#tell(message, "I could not read that as an answer.");
+      return UpdateStatus.Ignored;
+    }
+  }
+
+  /** The decision a button stands for; `undefined` for a choice this channel does not have. */
+  #decisionOf(data: CallbackData): { readonly value: unknown } | undefined {
+    if (data.action === CallbackAction.Approve) return { value: { approved: true } };
+    if (data.action === CallbackAction.Reject) return { value: { approved: false } };
+    const choice = this.options.choices?.find((one) => one.key === data.key);
+    return choice === undefined ? undefined : { value: choice.decision };
+  }
+
+  async #find(
+    query: { pauseId: string } | { externalRef: string },
+  ): Promise<ListedPause | undefined> {
+    const page = await this.app.listPauses({ allTenants: true, includePauseIds: true, ...query });
+    return page.items[0];
+  }
+
+  /** Answers `pause` as Telegram user `fromId`, in the tenant the pause itself names. */
+  async #resume(
+    pause: ListedPause,
+    answer: { readonly decision: unknown } | { readonly reply: string },
+    fromId: number,
+  ): Promise<UpdateStatus> {
+    const pauseId = pause.pauseId;
+    if (pauseId === undefined) return UpdateStatus.Ignored;
+    const request: ResumeRequest =
+      "decision" in answer
+        ? { pauseId, decision: answer.decision }
+        : { pauseId, reply: answer.reply };
+    try {
+      await this.app.resume(request, { tenantId: pause.tenantId, actor: { id: String(fromId) } });
+      return UpdateStatus.Applied;
+    } catch (error) {
+      if (
+        error instanceof PauseError.PermissionDenied ||
+        error instanceof PauseError.WrongRespondent
+      )
+        return UpdateStatus.Refused;
+      if (isClosed(error)) return UpdateStatus.Settled;
+      throw error;
+    }
+  }
+
+  async #toast(id: string, text: string): Promise<void> {
+    try {
+      await answerCallback(this.client, id, text);
+    } catch (error) {
+      if (!(error instanceof TelegramApiError)) throw error;
+      this.log.warn(
+        "telegram.answer-callback-failed",
+        `answerCallbackQuery failed: ${String(error.code)}`,
+      );
+    }
+  }
+
+  async #tell(message: TextMessage, text: string): Promise<void> {
+    try {
+      await sendMessage(this.client, String(message.chatId), text, { replyTo: message.messageId });
+    } catch (error) {
+      if (!(error instanceof TelegramApiError)) throw error;
+      this.log.warn("telegram.send-failed", `sendMessage failed: ${String(error.code)}`);
+    }
+  }
+}
+
+const TOASTS: Readonly<Record<UpdateStatus, string>> = {
+  [UpdateStatus.Applied]: "Recorded.",
+  [UpdateStatus.Settled]: "This request is already answered or closed.",
+  [UpdateStatus.Ignored]: "This button is not valid.",
+  [UpdateStatus.Refused]: "You may not answer this request.",
+};
+
+const isClosed = (error: unknown): boolean =>
+  error instanceof PauseError.Closed ||
+  error instanceof PauseError.NotPaused ||
+  error instanceof PauseError.UnknownPause;
