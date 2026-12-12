@@ -2,10 +2,10 @@ import { PauseError } from "@agboss/core";
 import type { ListedPause, ResumeRequest } from "@agboss/core";
 import { answerCallback, sendMessage } from "../client/bot-methods.js";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
-import { TelegramApiError } from "../client/telegram-api-error.js";
 import type { TelegramChoice } from "../channel/telegram-channel-options.js";
 import { CallbackAction, decodeCallback } from "../codec/callback-data.js";
 import type { CallbackData } from "../codec/callback-data.js";
+import { codeOf } from "../support/error-code.js";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { TelegramLog } from "../support/telegram-log.js";
 import { BoundedSet } from "./bounded-set.js";
@@ -28,6 +28,8 @@ export interface UpdateHandlerOptions {
   readonly choices?: readonly TelegramChoice[];
   /** When given, only clicks and replies in these chats count (a group the bot was added to by mistake does not). */
   readonly allowedChatIds?: readonly number[];
+  /** When given, only pauses of this tenant are answered (the tenant this bot serves). */
+  readonly tenantId?: string;
 }
 
 const SEEN_LIMIT = 10_000;
@@ -67,7 +69,7 @@ export class TelegramUpdateHandler {
 
   #isAllowed(chatId: number | undefined): boolean {
     const allowed = this.options.allowedChatIds;
-    return allowed === undefined || (chatId !== undefined && allowed.includes(chatId));
+    return allowed === undefined || allowed.some((id) => id === chatId);
   }
 
   async #click(click: CallbackQuery): Promise<UpdateStatus> {
@@ -82,9 +84,27 @@ export class TelegramUpdateHandler {
       await this.#toast(click.id, "This request is already answered or closed.");
       return UpdateStatus.Settled;
     }
+    if (!this.#isBound(pause, click)) {
+      await this.#toast(click.id, "This button is not valid.");
+      return UpdateStatus.Ignored;
+    }
     const status = await this.#resume(pause, { decision: decision.value }, click.fromId);
     await this.#toast(click.id, TOASTS[status]);
     return status;
+  }
+
+  /** The click came from the card this pause was posted as, and the pause is of the tenant this bot serves. */
+  #isBound(pause: ListedPause, click: CallbackQuery): boolean {
+    if (!this.#isTenant(pause)) return false;
+    return (
+      click.chatId !== undefined &&
+      click.messageId !== undefined &&
+      pause.externalRef === `${String(click.chatId)}:${String(click.messageId)}`
+    );
+  }
+
+  #isTenant(pause: ListedPause): boolean {
+    return this.options.tenantId === undefined || pause.tenantId === this.options.tenantId;
   }
 
   async #reply(message: TextMessage): Promise<UpdateStatus> {
@@ -92,7 +112,7 @@ export class TelegramUpdateHandler {
       return UpdateStatus.Ignored;
     const ref = `${String(message.chatId)}:${String(message.replyToMessageId)}`;
     const pause = await this.#find({ externalRef: ref });
-    if (pause === undefined) return UpdateStatus.Ignored;
+    if (pause === undefined || !this.#isTenant(pause)) return UpdateStatus.Ignored;
     try {
       return await this.#resume(pause, { reply: message.text }, message.fromId);
     } catch (error) {
@@ -147,10 +167,9 @@ export class TelegramUpdateHandler {
     try {
       await answerCallback(this.client, id, text);
     } catch (error) {
-      if (!(error instanceof TelegramApiError)) throw error;
       this.log.warn(
         "telegram.answer-callback-failed",
-        `answerCallbackQuery failed: ${String(error.code)}`,
+        `answerCallbackQuery failed: ${codeOf(error)}`,
       );
     }
   }
@@ -159,8 +178,7 @@ export class TelegramUpdateHandler {
     try {
       await sendMessage(this.client, String(message.chatId), text, { replyTo: message.messageId });
     } catch (error) {
-      if (!(error instanceof TelegramApiError)) throw error;
-      this.log.warn("telegram.send-failed", `sendMessage failed: ${String(error.code)}`);
+      this.log.warn("telegram.send-failed", `sendMessage failed: ${codeOf(error)}`);
     }
   }
 }

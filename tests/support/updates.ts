@@ -25,10 +25,12 @@ export const approve = (
   pauseId: string,
   fromId = 1001,
   isApproval = true,
+  messageId = 101,
 ): ReturnType<typeof click> =>
   click({
     updateId,
     fromId,
+    messageId,
     data: encodeCallback({
       action: isApproval ? CallbackAction.Approve : CallbackAction.Reject,
       pauseId,

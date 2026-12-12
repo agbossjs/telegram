@@ -26,7 +26,7 @@ const answered = (world: World) =>
 describe("getUpdates polling, NAT-free", () => {
   it("answers a click with the verified actor and asks for the next updates from update_id + 1", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     world.telegram.enqueue(approve(41, PAUSE_A, 1001));
     const { handle } = poll(world);
     await vi.waitFor(() => {
@@ -50,7 +50,7 @@ describe("getUpdates polling, NAT-free", () => {
 
   it("a duplicate update (Telegram serves it again) resumes the pause once", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     world.telegram.enqueue(approve(41, PAUSE_A));
     world.telegram.enqueue(approve(41, PAUSE_A));
     poll(world);
@@ -63,7 +63,7 @@ describe("getUpdates polling, NAT-free", () => {
 
   it("stop() confirms the handled offset at Telegram, so a restart is not served the update again", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     world.telegram.enqueue(approve(41, PAUSE_A));
     const { handle } = poll(world);
     await answered(world);
@@ -74,7 +74,7 @@ describe("getUpdates polling, NAT-free", () => {
 
   it("resumes after a restart that never confirmed: the update is served again and settles as already answered", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     world.telegram.enqueue(approve(41, PAUSE_A));
     const first = poll(world);
     await answered(world);
@@ -93,8 +93,8 @@ describe("getUpdates polling, NAT-free", () => {
 
   it("carries on from the offset after a restart: only newer updates are handled", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
-    world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
+    world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-1", externalRef: "100:101" });
     world.telegram.enqueue(approve(41, PAUSE_A));
     const first = poll(world);
     await answered(world);
@@ -110,7 +110,7 @@ describe("getUpdates polling, NAT-free", () => {
 describe("two pollers, one bot", () => {
   it("one polls, the other stands by: zero 409s, one concurrent getUpdates", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     poll(world, "pod-a");
     await vi.waitFor(() => {
       expect(world.limits.heldBy(KEY(world))).toStrictEqual(["pod-a"]);
@@ -127,8 +127,8 @@ describe("two pollers, one bot", () => {
 
   it("stopping the leader frees the slot at once and the peer takes over without losing an update", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
-    world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
+    world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-1", externalRef: "100:101" });
     const a = poll(world, "pod-a");
     await vi.waitFor(() => {
       expect(world.limits.heldBy(KEY(world))).toStrictEqual(["pod-a"]);
@@ -150,7 +150,7 @@ describe("two pollers, one bot", () => {
 
   it("a leader whose slot is gone from the store stops polling, and the peer that takes it polls alone", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     poll(world, "pod-a");
     await vi.waitFor(() => {
       expect(world.limits.heldBy(KEY(world))).toStrictEqual(["pod-a"]);
@@ -182,7 +182,7 @@ describe("two pollers, one bot", () => {
 describe("failures do not lose or loop", () => {
   it("a failed handling is tried again, and the update is handled once it can be", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     world.board.fail(new Error("the application is down"));
     world.telegram.enqueue(approve(1, PAUSE_A));
     poll(world);
@@ -199,8 +199,8 @@ describe("failures do not lose or loop", () => {
 
   it("an update that never handles is set aside after its attempts, logged, and the next one goes on", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
-    world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
+    world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-1", externalRef: "100:101" });
     world.board.fail(new Error("down"), 3);
     world.telegram.enqueue({ update_id: 1, callback_query: "garbage" });
     world.telegram.enqueue(approve(2, PAUSE_A));
@@ -226,7 +226,7 @@ describe("failures do not lose or loop", () => {
 
   it("a 409 or a failing getUpdates backs off and goes on; the log names the code, never the token", async () => {
     const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     world.telegram.failOnce("getUpdates", 409, "Conflict: terminated by other getUpdates request");
     const { one } = poll(world);
     await vi.waitFor(() => {

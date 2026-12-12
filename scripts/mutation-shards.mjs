@@ -17,10 +17,13 @@ export const SHARDS = {
       "src/codec/callback-data.ts",
       "src/update/update-handler.ts",
       "src/update/telegram-update.ts",
+      "src/support/error-code.ts",
     ],
     tests: [
       "tests/telegram-security.test.ts",
       "tests/telegram-replies.test.ts",
+      "tests/telegram-binding.test.ts",
+      "tests/update-parse.test.ts",
       "tests/callback-data.test.ts",
       "tests/telegram-channel.contract.test.ts",
     ],

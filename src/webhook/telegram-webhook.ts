@@ -73,22 +73,14 @@ export function telegramWebhookListener(
     }
   };
 
-  const serve = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    let status = 405;
-    if (req.method === "POST") {
-      // the secret decides before the body is read
-      status = 401;
-      if (secret.accepts(req.headers[SECRET_TOKEN_HEADER])) {
-        const body = await readBody(req, options.maxBodyBytes);
-        status = body === undefined ? 413 : await handle({ headers: req.headers, body });
-      }
-    }
-    res.writeHead(status).end();
-  };
+  const serve = (req: IncomingMessage, res: ServerResponse): Promise<void> =>
+    serveRequest(req, res, { secret, handle, log, maxBodyBytes: options.maxBodyBytes });
 
   return {
     handler: (req, res) => {
-      const work = serve(req, res).finally(() => running.delete(work));
+      const work: Promise<void> = serve(req, res)
+        .catch(() => undefined)
+        .finally(() => running.delete(work));
       running.add(work);
     },
     handle,
@@ -96,4 +88,34 @@ export function telegramWebhookListener(
       await Promise.allSettled([...running]);
     },
   };
+}
+
+interface Serving {
+  readonly secret: SecretToken;
+  readonly handle: (request: WebhookRequest) => Promise<number>;
+  readonly log: TelegramLog;
+  readonly maxBodyBytes: number | undefined;
+}
+
+/** One HTTP request: the secret first, then the (bounded) body; whatever breaks, nothing was run for it. */
+async function serveRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  serving: Serving,
+): Promise<void> {
+  let status = 405;
+  try {
+    if (req.method === "POST") {
+      // the secret decides before the body is read
+      status = 401;
+      if (serving.secret.accepts(req.headers[SECRET_TOKEN_HEADER])) {
+        const body = await readBody(req, serving.maxBodyBytes);
+        status = body === undefined ? 413 : await serving.handle({ headers: req.headers, body });
+      }
+    }
+  } catch {
+    serving.log.warn("telegram.webhook-request-failed", "a request could not be read");
+    status = 400;
+  }
+  if (!res.writableEnded && !res.destroyed) res.writeHead(status).end();
 }

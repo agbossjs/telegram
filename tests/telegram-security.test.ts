@@ -27,8 +27,8 @@ function setup(
 ) {
   const world = new World();
   const one = world.instance();
-  world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
-  world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-2" });
+  world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
+  world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-2", externalRef: "100:101" });
   const listener = telegramWebhookListener(one.app, { secretToken: SECRET, ...options });
   return { world, one, listener };
 }

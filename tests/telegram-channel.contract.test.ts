@@ -27,14 +27,27 @@ channelTransportContract({
   harness: async ({ app, clock }) => {
     const telegram = new FakeTelegram();
     const limits = new FakeRateLimits(clock);
-    const one = instanceOf({ board: app, telegram, clock, limits });
+    const cards = new Map<string, number>();
+    // as the core keeps what `send` returned: the pause's externalRef is its card's message
+    const board = {
+      resume: (...args: Parameters<typeof app.resume>) => app.resume(...args),
+      listPauses: async (query: Parameters<typeof app.listPauses>[0]) => {
+        const page = await app.listPauses(query);
+        return {
+          items: page.items.map((item) => ({
+            ...item,
+            externalRef: `100:${String(cards.get(item.pauseId ?? "") ?? -1)}`,
+          })),
+        };
+      },
+    };
+    const one = instanceOf({ board, telegram, clock, limits });
     const channel = new TelegramChannel(
       one.client,
       new TelegramNoticeMemory(),
       new TelegramChannelOptions({ chatId: "100" }),
     );
     const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
-    const cards = new Map<string, number>();
     for (const pauseId of [PAUSE, REPLACED]) {
       const sent = await channel.send({ pauseId, input: { amount: 10 } });
       const at = parseRef(sent.externalRef ?? "");
@@ -44,7 +57,7 @@ channelTransportContract({
     let sequence = 0;
     const updateOf = (pauseId: string, approves: boolean, user: TransportUser) => {
       sequence += 1;
-      return approve(sequence, pauseId, USERS[user], approves);
+      return approve(sequence, pauseId, USERS[user], approves, cards.get(pauseId));
     };
     const polling: { stop(): Promise<void> }[] = [];
     const harness: ChannelTransportHarness = {

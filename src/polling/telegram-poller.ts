@@ -1,6 +1,6 @@
 import type { Clock } from "@agboss/core";
 import { seconds } from "@agboss/core/units";
-import { TelegramApiError } from "../client/telegram-api-error.js";
+import { codeOf } from "../support/error-code.js";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramLog } from "../support/telegram-log.js";
 import { parseUpdate } from "../update/telegram-update.js";
@@ -92,10 +92,7 @@ export class TelegramPoller {
       batch = await this.#fetch(offset, signal, this.longPollSeconds);
     } catch (error) {
       if (signal.aborted) return offset;
-      this.log.warn(
-        "telegram.poll-failed",
-        `getUpdates failed: ${error instanceof TelegramApiError ? String(error.code) : "unknown"}`,
-      );
+      this.log.warn("telegram.poll-failed", `getUpdates failed: ${codeOf(error)}`);
       await this.clock.sleep(STANDBY, signal);
       return offset;
     }

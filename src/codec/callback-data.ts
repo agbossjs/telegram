@@ -20,7 +20,6 @@ export interface CallbackData {
 export const CALLBACK_DATA_LIMIT = 64;
 const PREFIX = "agb";
 const HEX_ID = /^[0-9a-f]{32}$/;
-const PACKED_ID = /^[A-Za-z0-9_-]{22}$/;
 /** The longest key: what is left of 64 bytes after `agb:c:<22>:`. */
 const KEY = /^[A-Za-z0-9_-]{1,35}$/;
 const ACTIONS: ReadonlyMap<string, CallbackAction> = new Map(
@@ -41,12 +40,16 @@ export function encodeCallback(data: CallbackData): string {
   return `${head}:${data.key}`;
 }
 
-/** The pause id a packed (base64url) one spells; `undefined` unless it is the one canonical spelling of 128 bits. */
+/**
+ * The pause id a packed (base64url) one spells; `undefined` unless it is the one canonical spelling of 128 bits (a
+ * wrong length, a character outside base64url and the 2 spare bits of the last one all change the re-encoded text).
+ */
 function unpacked(packed: string | undefined): string | undefined {
-  if (packed === undefined || !PACKED_ID.test(packed)) return undefined;
+  if (packed === undefined) return undefined;
   const pauseId = Buffer.from(packed, "base64url").toString("hex");
   // the last base64 character carries 2 spare bits: a non-canonical spelling is a forgery of another text
-  return Buffer.from(pauseId, "hex").toString("base64url") === packed ? pauseId : undefined;
+  const isCanonical = Buffer.from(pauseId, "hex").toString("base64url") === packed;
+  return isCanonical && HEX_ID.test(pauseId) ? pauseId : undefined;
 }
 
 /** The button's data once its prefix, action and id are read: a choice has its key, every other action has none. */
@@ -61,9 +64,8 @@ function withKey(
 
 /** The `agb:<action>:<id>[:<key>]` text one of our buttons carries; `undefined` for anything else (fail closed). */
 export function decodeCallback(text: string): CallbackData | undefined {
-  if (Buffer.byteLength(text) > CALLBACK_DATA_LIMIT) return undefined;
-  const [prefix, name, packed, key, ...rest] = text.split(":");
-  const action = name === undefined ? undefined : ACTIONS.get(name);
+  const [prefix, name = "", packed, key, ...rest] = text.split(":");
+  const action = ACTIONS.get(name);
   const pauseId = unpacked(packed);
   if (prefix !== PREFIX || rest.length > 0 || action === undefined || pauseId === undefined)
     return undefined;
