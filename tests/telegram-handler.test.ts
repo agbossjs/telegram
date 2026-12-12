@@ -3,6 +3,7 @@ import { Socket } from "node:net";
 import { PauseClosedReason, PauseError } from "@agboss/core";
 import { describe, expect, it, vi } from "vitest";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
+import { InFlight } from "../src/webhook/in-flight.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import { approve, click, reply } from "./support/updates.js";
 import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
@@ -294,5 +295,26 @@ describe("the HTTP side", () => {
     await settled;
     expect(isSettled).toBe(true);
     await listener.settled();
+  });
+});
+
+describe("InFlight", () => {
+  it("settles only when every tracked piece of work has ended, however it ended", async () => {
+    const flight = new InFlight();
+    await flight.settled(); // nothing is tracked
+    let first: () => void = () => undefined;
+    let second: (reason: Error) => void = () => undefined;
+    flight.track(new Promise<void>((resolve) => (first = resolve)));
+    flight.track(new Promise<void>((_resolve, reject) => (second = reject)));
+    let isSettled = false;
+    const settled = flight.settled().then(() => {
+      isSettled = true;
+    });
+    first();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(isSettled).toBe(false);
+    second(new Error("failed"));
+    await settled;
+    expect(isSettled).toBe(true);
   });
 });

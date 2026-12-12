@@ -14,6 +14,7 @@ export const SHARDS = {
       "src/webhook/secret-token.ts",
       "src/webhook/telegram-webhook.ts",
       "src/webhook/read-body.ts",
+      "src/webhook/in-flight.ts",
       "src/codec/callback-data.ts",
       "src/update/update-handler.ts",
       "src/update/telegram-update.ts",

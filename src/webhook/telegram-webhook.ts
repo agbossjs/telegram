@@ -6,6 +6,7 @@ import { TelegramLog } from "../support/telegram-log.js";
 import { parseUpdate } from "../update/telegram-update.js";
 import { TelegramUpdateHandler, UpdateStatus } from "../update/update-handler.js";
 import type { UpdateHandlerOptions } from "../update/update-handler.js";
+import { InFlight } from "./in-flight.js";
 import { readBody } from "./read-body.js";
 import { SECRET_TOKEN_HEADER, SecretToken } from "./secret-token.js";
 
@@ -50,7 +51,7 @@ export function telegramWebhookListener(
   const secret = new SecretToken(options.secretToken);
   const log = new TelegramLog(app.resolve(Logger), app.resolve(Clock));
   const updates = new TelegramUpdateHandler(app, app.resolve(TelegramApiClient), log, options);
-  const running = new Set<Promise<unknown>>();
+  const running = new InFlight();
 
   const handle = async (request: WebhookRequest): Promise<number> => {
     if (!secret.accepts(request.headers[SECRET_TOKEN_HEADER])) return 401;
@@ -78,18 +79,10 @@ export function telegramWebhookListener(
 
   return {
     handler: (req, res) => {
-      const work: Promise<void> = serve(req, res)
-        .catch(() => undefined)
-        .finally(() => {
-          // Stryker disable next-line CallExpression: forgetting a finished request only frees memory; settled() waits on the same promises either way
-          running.delete(work);
-        });
-      running.add(work);
+      running.track(serve(req, res));
     },
     handle,
-    settled: async () => {
-      await Promise.allSettled([...running]);
-    },
+    settled: () => running.settled(),
   };
 }
 
