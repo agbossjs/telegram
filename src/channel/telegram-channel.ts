@@ -1,9 +1,10 @@
 import type { AwaitReplyOutcome, PauseClosedReason } from "@agboss/core";
 import { ChannelOutcome } from "@agboss/core";
-import { editMessage, refOf, sendMessage, stripButtons } from "../client/bot-methods.js";
+import { editMessage, parseRef, refOf, sendMessage, stripButtons } from "../client/bot-methods.js";
 import type { SentMessage } from "../client/bot-methods.js";
 import { TelegramApiError } from "../client/telegram-api-error.js";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
+import type { TelegramLog } from "../support/telegram-log.js";
 import { keyboardOf, renderCard, type CardSubject } from "./card.js";
 import { closedStatus } from "./status.js";
 import { TelegramChannelOptions } from "./telegram-channel-options.js";
@@ -16,10 +17,11 @@ export interface TelegramAsk extends CardSubject {
   readonly replaces?: { readonly pauseId: string };
 }
 
-/** Every notice: the pause, what it asked, and the id a redelivery repeats. */
+/** Every notice: the pause, what it asked, the id a redelivery repeats, and the card's ref (`chat:message`) when `send` returned one. */
 export interface TelegramNotice extends CardSubject {
   readonly pauseId: string;
   readonly deliveryId: string;
+  readonly externalRef?: string;
 }
 
 /**
@@ -28,14 +30,16 @@ export interface TelegramNotice extends CardSubject {
  *
  * `@Channel({ name, target: RefundApproval, ttl, deps: [TelegramApiClient, TelegramNoticeMemory, TelegramChannelOptions] }) class RefundTelegram extends TelegramChannel {}`
  *
- * Each notice edits the card once per `deliveryId`; an edit that changes nothing is a success (Telegram's
- * `message is not modified`), so a redelivery to another pod is harmless too.
+ * Each notice edits the card its `externalRef` names (`chat:message`, as `send` returned it) once per `deliveryId`, on
+ * any pod; an edit that changes nothing is a success (Telegram's `message is not modified`), so a redelivery to another
+ * pod is harmless too. A notice with no (or an unreadable) ref edits nothing: no card is guessed.
  */
 export class TelegramChannel {
   constructor(
     protected readonly client: TelegramApiClient,
     protected readonly memory: TelegramNoticeMemory,
     protected readonly options: TelegramChannelOptions,
+    protected readonly log?: TelegramLog,
   ) {}
 
   async send(ask: TelegramAsk): Promise<AwaitReplyOutcome> {
@@ -104,10 +108,25 @@ export class TelegramChannel {
   /** One edit per delivery: told again, the card is not edited again. */
   async #once(event: TelegramNotice, edit: (at: SentMessage) => Promise<void>): Promise<void> {
     if (this.memory.hasDelivered(event.deliveryId)) return;
-    const at = this.memory.messageOf(event.pauseId);
-    if (at === undefined) return; // another pod sent it: that pod's redelivery edits it
+    const at = this.#cardOf(event);
+    if (at === undefined) return;
     await edit(at);
     this.memory.markDelivered(event.deliveryId);
+  }
+
+  /** The card a notice names by its `externalRef`; none (logged, never guessed) when it names none readable. */
+  #cardOf(event: TelegramNotice): SentMessage | undefined {
+    if (event.externalRef === undefined) {
+      this.log?.debug("telegram.notice-no-card", "a notice carries no externalRef: no card edited");
+      return undefined;
+    }
+    const at = parseRef(event.externalRef);
+    if (at === undefined)
+      this.log?.debug(
+        "telegram.notice-no-card",
+        "a notice carries an unreadable externalRef: no card edited",
+      );
+    return at;
   }
 
   /** The replaced pause's card loses its buttons; it answers nothing any more, so a miss is only untidy. */

@@ -1,6 +1,12 @@
 import { vi, expect } from "vitest";
-import { channelTransportContract, TransportUser } from "@agboss/core/testing/contracts";
-import type { ChannelTransportHarness } from "@agboss/core/testing/contracts";
+import {
+  channelTransportContract,
+  TRANSPORT_PAUSE,
+  TransportDelivery,
+  TransportUser,
+} from "@agboss/core/testing/contracts";
+import type { ChannelTransportHarness, TransportAnswer } from "@agboss/core/testing/contracts";
+import { testSecret } from "@agboss/core/testing";
 import { TelegramChannel } from "../src/channel/telegram-channel.js";
 import { TelegramChannelOptions } from "../src/channel/telegram-channel-options.js";
 import { TelegramNoticeMemory } from "../src/channel/telegram-notice-memory.js";
@@ -10,72 +16,75 @@ import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import { FakeRateLimits } from "./support/fake-leases.js";
 import { FakeTelegram } from "./support/fake-telegram.js";
 import { instanceOf } from "./support/stack.js";
-import { approve } from "./support/updates.js";
+import { click } from "./support/updates.js";
+import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 
-const PAUSE = "0123456789abcdef0123456789abcdef";
 const REPLACED = "fedcba9876543210fedcba9876543210";
-const SECRET = "contract-secret-token-0123456789";
+const SECRET = testSecret("contract-secret-token-0123456789", "TELEGRAM_WEBHOOK_SECRET").reveal();
 const USERS = { [TransportUser.Authorized]: 1001, [TransportUser.Unauthorized]: 2002 };
+const CHAT = 100;
+/** A chat and a message that are not the card's: where a forwarded or forged button is pressed. */
+const ELSEWHERE = { chatId: 555, messageId: 9_999 };
 
 /**
  * `channelTransportContract` over the real channel, webhook listener and poller, on the fake Bot API. Telegram signs no
- * body and stamps no time: its one secret rides in a header, so `replayWindow` is absent (a redelivery is refused by its
- * `update_id`), and a "tampered" request is one forged by someone who does not hold the secret.
+ * body and stamps no time: its one secret rides in a header (`secretHeader`), so `replayWindow` is absent (a redelivery is
+ * refused by its `update_id`), and a request without the secret is refused before its body is read.
  */
 channelTransportContract({
   name: "Telegram",
+  secretHeader: "X-Telegram-Bot-Api-Secret-Token",
   harness: async ({ app, clock }) => {
     const telegram = new FakeTelegram();
     const limits = new FakeRateLimits(clock);
-    const cards = new Map<string, number>();
-    // as the core keeps what `send` returned: the pause's externalRef is its card's message
-    const board = {
-      resume: (...args: Parameters<typeof app.resume>) => app.resume(...args),
-      listPauses: async (query: Parameters<typeof app.listPauses>[0]) => {
-        const page = await app.listPauses(query);
-        return {
-          items: page.items.map((item) => ({
-            ...item,
-            externalRef: `100:${String(cards.get(item.pauseId ?? "") ?? -1)}`,
-          })),
-        };
-      },
-    };
-    const one = instanceOf({ board, telegram, clock, limits });
-    const channel = new TelegramChannel(
-      one.client,
-      new TelegramNoticeMemory(),
-      new TelegramChannelOptions({ chatId: "100" }),
-    );
+    const one = instanceOf({ board: app, telegram, clock, limits });
+    const options = new TelegramChannelOptions({ chatId: String(CHAT) });
+    const channel = new TelegramChannel(one.client, new TelegramNoticeMemory(), options);
     const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
-    for (const pauseId of [PAUSE, REPLACED]) {
+    // the card the contract's pause is answered on, and the one a later send replaces
+    const cards = new Map<string, number>();
+    for (const pauseId of [REPLACED, TRANSPORT_PAUSE]) {
       const sent = await channel.send({ pauseId, input: { amount: 10 } });
-      const at = parseRef(sent.externalRef ?? "");
-      cards.set(pauseId, at?.messageId ?? -1);
+      cards.set(pauseId, parseRef(sent.externalRef ?? "")?.messageId ?? -1);
     }
-    const issued = new Set<string>();
+    const card = cards.get(TRANSPORT_PAUSE) ?? -1;
     let sequence = 0;
-    const updateOf = (pauseId: string, approves: boolean, user: TransportUser) => {
+    const updateOf = (answer: TransportAnswer) => {
       sequence += 1;
-      return approve(sequence, pauseId, USERS[user], approves, cards.get(pauseId));
+      const at =
+        answer.delivery === TransportDelivery.OffCard
+          ? ELSEWHERE
+          : { chatId: CHAT, messageId: card };
+      return click({
+        updateId: sequence,
+        fromId: USERS[answer.user],
+        data: encodeCallback({
+          action: answer.approve ? CallbackAction.Approve : CallbackAction.Reject,
+          pauseId: answer.pauseId,
+        }),
+        ...at,
+      });
     };
     const polling: { stop(): Promise<void> }[] = [];
     const harness: ChannelTransportHarness = {
-      channel: channel,
+      channel,
+      externalRef: `${String(CHAT)}:${String(card)}`,
+      anotherPod: () => new TelegramChannel(one.client, new TelegramNoticeMemory(), options),
       actorOf: (user) => ({ id: String(USERS[user]) }),
-      webhookRequest: (answer) => {
-        const body = JSON.stringify(updateOf(answer.pauseId, answer.approve, answer.user));
-        issued.add(body);
-        return { headers: { "x-telegram-bot-api-secret-token": SECRET }, body };
-      },
-      // a body Telegram never sent can only come from a party without the secret
+      webhookRequest: (answer) => ({
+        headers: { "X-Telegram-Bot-Api-Secret-Token": SECRET },
+        body: JSON.stringify(updateOf(answer)),
+      }),
+      // a node server hands the listener its headers lower-cased
       handle: (request) =>
         listener.handle({
-          headers: issued.has(request.body) ? request.headers : {},
+          headers: Object.fromEntries(
+            Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]),
+          ),
           body: request.body,
         }),
       natFree: async (answer) => {
-        telegram.enqueue(updateOf(answer.pauseId, answer.approve, answer.user));
+        telegram.enqueue(updateOf(answer));
         const handle = startTelegramPolling(one.app);
         polling.push(handle);
         await vi.waitFor(() => {

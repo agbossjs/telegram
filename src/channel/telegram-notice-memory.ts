@@ -6,9 +6,10 @@ import { BoundedMap } from "../update/bounded-map.js";
 export const MEMORY_LIMIT = 10_000;
 
 /**
- * What one pod remembers of its cards: the message each pause was sent as, and the notices it has told Telegram of.
- * Both are bounded and only an optimisation of the vendor's own idempotency (an edit that changes nothing is
- * `message is not modified`, treated as done): a pod that forgot edits again, once.
+ * What one pod remembers: the notices it has told Telegram of (a bounded `deliveryId` set, only an optimisation of the
+ * vendor's own idempotency: an edit that changes nothing is `message is not modified`, treated as done, so a pod that
+ * forgot edits again, once) and the message each pause it sent was, which only a replacing `send` reads — its ask names
+ * the old pause by id alone. Notices do not read it: they find the card by the event's `externalRef`.
  */
 @Injectable({ effect: "pure" })
 @AllowInProcessState({

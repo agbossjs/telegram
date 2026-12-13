@@ -11,6 +11,10 @@ export class TelegramLog {
     private readonly clock: Clock,
   ) {}
 
+  debug(code: string, message: string): void {
+    this.logger.write({ level: LogLevel.Debug, code, message, time: this.clock.now() });
+  }
+
   warn(code: string, message: string): void {
     this.logger.write({ level: LogLevel.Warn, code, message, time: this.clock.now() });
   }

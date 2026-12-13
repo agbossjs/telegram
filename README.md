@@ -61,5 +61,5 @@ The offset lives at Telegram: the poller asks for `offset = update_id + 1` only 
 
 ## Limits
 
-- The per-pod `TelegramNoticeMemory` remembers which card a pod sent. A close notice that reaches another pod finds no card there and leaves it to the pod that sent it (core notices do not carry the pause's `externalRef` yet).
+- A notice edits the card its `externalRef` (`chat:message`, as `send` returned it) names, on any pod; a pause with no ref is a no-op (logged at debug when the channel is given a `TelegramLog`). The per-pod `TelegramNoticeMemory` only dedupes by `deliveryId` and remembers the cards a replacing `send` takes the buttons off (its ask names the old pause by id alone).
 - Needs `@agboss/core` `0.1.3`.

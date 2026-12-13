@@ -1,13 +1,25 @@
-import { PauseClosedReason } from "@agboss/core";
+import { LogLevel, PauseClosedReason } from "@agboss/core";
 import { describe, expect, it, vi } from "vitest";
 import { parseRef } from "../src/client/bot-methods.js";
 import { TelegramChannel } from "../src/channel/telegram-channel.js";
 import { TelegramChannelOptions } from "../src/channel/telegram-channel-options.js";
 import { TelegramNoticeMemory } from "../src/channel/telegram-notice-memory.js";
+import { TelegramLog } from "../src/support/telegram-log.js";
 import { decodeCallback } from "../src/codec/callback-data.js";
 import { PAUSE_A, PAUSE_B, World } from "./support/world.js";
 
-const notice = (pauseId: string, deliveryId: string) => ({
+/** The first card `sent()` posts: the one every PAUSE_A notice names. */
+const CARD = "100:101";
+
+const notice = (pauseId: string, deliveryId: string, externalRef = CARD) => ({
+  pauseId,
+  deliveryId,
+  input: { amount: 10 },
+  externalRef,
+});
+
+/** A notice of a pause `send` returned no ref for: the event has no `externalRef` key at all. */
+const noRef = (pauseId: string, deliveryId: string) => ({
   pauseId,
   deliveryId,
   input: { amount: 10 },
@@ -124,13 +136,11 @@ describe("what the card says as the pause moves on", () => {
     );
   });
 
-  it("a redelivery to another pod that edits the same card is a success, as Telegram says message is not modified", async () => {
+  it("a redelivery to another pod, which remembers nothing, edits the same card by its externalRef and is a success, as Telegram says message is not modified", async () => {
     const { world, one, channel, messageId } = await sent();
-    const memory = new TelegramNoticeMemory();
-    memory.remember(PAUSE_A, { chatId: "100", messageId });
     const other = new TelegramChannel(
       one.client,
-      memory,
+      new TelegramNoticeMemory(),
       new TelegramChannelOptions({ chatId: "100" }),
     );
     const closed = { reason: PauseClosedReason.Expired };
@@ -142,10 +152,77 @@ describe("what the card says as the pause moves on", () => {
     expect(world.telegram.editsOf(messageId)).toBe(2);
   });
 
-  it("a card of a pod's own is the only one it edits: a pause it never sent is left to the pod that did", async () => {
+  it("a notice edits the card its externalRef names, whatever pause it says: the chat and message come from the ref alone", async () => {
     const { world, channel } = await sent();
-    await channel.onPauseClosed({ ...notice(PAUSE_B, "d-9"), reason: PauseClosedReason.Expired });
+    await channel.send({ pauseId: PAUSE_B, input: {} });
+    await channel.onPauseClosed({
+      ...notice(PAUSE_A, "d-9", "100:102"),
+      reason: PauseClosedReason.Expired,
+    });
+    const [edit, ...more] = world.telegram.callsOf("editMessageText");
+    expect([edit?.params.chat_id, edit?.params.message_id, more]).toStrictEqual(["100", 102, []]);
+    expect(world.telegram.editsOf(101)).toBe(0);
+  });
+
+  it.each([
+    ["no externalRef", undefined, "carries no externalRef"],
+    ["an unreadable externalRef", "not-a-ref", "carries an unreadable externalRef"],
+    ["an empty externalRef", "", "carries an unreadable externalRef"],
+  ])(
+    "a notice with %s is a no-op, logged at debug, and never guessed",
+    async (_what, ref, words) => {
+      const world = new World();
+      const one = world.instance();
+      const channel = new TelegramChannel(
+        one.client,
+        new TelegramNoticeMemory(),
+        new TelegramChannelOptions({ chatId: "100" }),
+        new TelegramLog(one.logger, world.clock),
+      );
+      await channel.send({ pauseId: PAUSE_A, input: {} });
+      await channel.onPauseClosed({
+        ...(ref === undefined ? noRef(PAUSE_A, "d-1") : notice(PAUSE_A, "d-1", ref)),
+        reason: PauseClosedReason.Expired,
+      });
+      expect(world.telegram.callsOf("editMessageText")).toHaveLength(0);
+      expect(one.logger.entries).toMatchObject([
+        { level: LogLevel.Debug, code: "telegram.notice-no-card" },
+      ]);
+      expect(one.logger.text).toContain(words);
+      expect(one.logger.text).not.toContain(PAUSE_A);
+    },
+  );
+
+  it("a notice with no externalRef is a no-op without a log too", async () => {
+    const { world, channel } = await sent();
+    await channel.onPauseClosed({
+      ...noRef(PAUSE_A, "d-1"),
+      reason: PauseClosedReason.Expired,
+    });
+
     expect(world.telegram.callsOf("editMessageText")).toHaveLength(0);
+  });
+
+  it("a notice with an unreadable externalRef is a no-op without a log too, and a readable one logs nothing", async () => {
+    const world = new World();
+    const one = world.instance();
+    const options = new TelegramChannelOptions({ chatId: "100" });
+    const bare = new TelegramChannel(one.client, new TelegramNoticeMemory(), options);
+    const logged = new TelegramChannel(
+      one.client,
+      new TelegramNoticeMemory(),
+      options,
+      new TelegramLog(one.logger, world.clock),
+    );
+    await bare.send({ pauseId: PAUSE_A, input: {} });
+    const closed = { reason: PauseClosedReason.Expired };
+    await expect(
+      bare.onPauseClosed({ ...notice(PAUSE_A, "d-1", "not-a-ref"), ...closed }),
+    ).resolves.toBeUndefined();
+    expect(world.telegram.callsOf("editMessageText")).toHaveLength(0);
+    await logged.onPauseClosed({ ...notice(PAUSE_A, "d-2"), ...closed });
+    expect(world.telegram.callsOf("editMessageText")).toHaveLength(1);
+    expect(one.logger.entries).toStrictEqual([]);
   });
 
   it("a new deadline, a reminder and a reassignment on the same channel keep the buttons", async () => {
