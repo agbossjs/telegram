@@ -27,7 +27,7 @@ modified` is success —, answer a callback).
   tenant comes from `app.listPauses({ allTenants: true, pauseId })`, never from the button; the decision from the
   action; the actor from `from.id`. An `update_id` handled before is `Settled` with no call.
 - `src/channel/` — `TelegramChannel` (not decorated: a project subclasses it under `@Channel`),
-  `TelegramNoticeMemory` (bounded per-pod `deliveryId` set and pauseId → message map, `@AllowInProcessState`).
+  `TelegramNoticeMemory` (bounded per-pod `deliveryId` set and, for a replacing `send` only, a pauseId → message map, `@AllowInProcessState`). Notices find their card by `event.externalRef`, never by memory.
 - `src/webhook/` — `SecretToken` (SHA-256 both sides, `timingSafeEqual`; absent, repeated or wrong is `401`),
   `telegramWebhookListener` (secret before body, body limit, then the handler).
 - `src/polling/` — `LeaderLease` (`telegram:poller:<SHA-256(token)[0..16]>`, 15 s lease, renewed every 5 s) and

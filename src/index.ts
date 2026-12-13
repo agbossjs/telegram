@@ -12,6 +12,7 @@ export {
   type TelegramChoice,
 } from "./channel/telegram-channel-options.js";
 export { TelegramNoticeMemory } from "./channel/telegram-notice-memory.js";
+export { TelegramLog } from "./support/telegram-log.js";
 export {
   CallbackAction,
   decodeCallback,
