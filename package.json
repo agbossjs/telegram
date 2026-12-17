@@ -1,13 +1,13 @@
 {
   "name": "@agboss/telegram",
   "version": "0.1.3",
-  "description": "Telegram channel and listener for AGBoss HarnessDSL: inline approval buttons, threaded replies, signed webhooks and NAT-free getUpdates polling, over plain HTTP with no Telegram SDK.",
+  "description": "Telegram channel and listener for AGBoss HarnessDSL agents: a paused agent asks a person in a Telegram chat with inline Approve and Reject buttons, and the answer comes back through a signed webhook or NAT-free getUpdates polling with a single leader instance, over plain HTTPS with no Telegram SDK.",
   "type": "module",
   "license": "Apache-2.0",
   "publishConfig": {
     "access": "public"
   },
-  "author": "Pavel Ravvich <hello@agboss.dev> (https://github.com/pavelravvich)",
+  "author": "Pavel Ravvich (https://github.com/pavelravvich)",
   "homepage": "https://agboss.dev",
   "repository": {
     "type": "git",
