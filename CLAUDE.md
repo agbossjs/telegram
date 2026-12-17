@@ -3,7 +3,7 @@
 AGBoss's Telegram transport (agbossjs/telegram#1): a `@Channel` half that sends a pause as a card with inline
 buttons and keeps it current, and two ways back in — a signed webhook and NAT-free `getUpdates` polling — that
 answer the pause with `app.resume` as the person Telegram verified. Plain HTTPS to the Bot API; no `telegraf`, no
-`grammy`. `@agboss/core` is an exact-pinned peer dependency (`0.1.3`), never a runtime dependency.
+`grammy`. `@agboss/core` is a peer dependency (`^0.1.3`), never a runtime dependency.
 
 ## Stack
 
