@@ -1,65 +1,166 @@
-# telegram
+# @agboss/telegram
 
-Telegram channel and listener for AGBoss HarnessDSL: inline approval buttons, threaded replies, signed webhooks and NAT-free polling over plain HTTPS, with no Telegram SDK. npm: @agboss/telegram.
+**Version 0.1.3 · Released 2026-12-17 · Maintained by [Pavel Ravvich](https://github.com/PavelRavvich)** · [What changed in 0.1.3](https://github.com/agbossjs/telegram/blob/telegram-v0.1.3/CHANGELOG.md)
+
+## What is @agboss/telegram?
+
+`@agboss/telegram` is the Telegram transport for [AGBoss](https://github.com/agbossjs/agboss), a typed language for agent harnesses (HarnessDSL) embedded in TypeScript and compiled to LangGraph. When an agent pauses for a human, the package sends the question to a Telegram chat as a card with inline buttons, keeps the card current, and brings the person's tap or threaded reply back as the pause's answer. It talks to the Bot API over plain HTTPS with no Telegram SDK.
+
+What the package gives an application:
+
+- **Cards.** `TelegramChannel` sends a pause as a card with Approve and Reject buttons and any buttons you add.
+- **Two ways back.** A signed webhook (`telegramWebhookListener`) or `getUpdates` polling (`startTelegramPolling`).
+- **One poller.** Polling holds a single leader slot, so instances of one bot never poll against each other.
+- **Verified people.** The answering actor is Telegram's own `from.id`, never text from the button.
+
+## What is new in @agboss/telegram 0.1.3?
+
+`@agboss/telegram` 0.1.3 is the first release of the package on npm, so there is nothing to upgrade from. It passes the core's `channelTransportContract` on `@agboss/core` 0.1.3 and is the first version in which a notice edits the card named by the event's `externalRef`. The full list is in the [changelog](https://github.com/agbossjs/telegram/blob/telegram-v0.1.3/CHANGELOG.md).
+
+- **Notices on any pod:** a notice edits the card its `externalRef` (`chat:message`, as `send` returned it) names, so a pod that did not send the card can still edit it.
+- **No guessing:** a notice with no readable `externalRef` edits nothing and is logged at debug level when a `TelegramLog` is given.
+- **Public package:** the package is no longer private, and CI and the release workflow are in the repository.
+
+## How do I install @agboss/telegram?
+
+`@agboss/telegram` installs from npm next to `@agboss/core`. Version 0.1.3 declares the peer dependency `@agboss/core` `^0.1.3`, has no runtime dependencies of its own, and runs on Node.js 22.16 or newer, as its [`package.json`](https://github.com/agbossjs/telegram/blob/telegram-v0.1.3/package.json) states. You need a bot token from @BotFather and the id of a chat the bot can write to.
+
+```sh
+npm install @agboss/core @agboss/telegram
+```
+
+## How do I send a pause to Telegram?
+
+To send a pause to Telegram, subclass `TelegramChannel` under `@Channel` and bind it to the pause target (a `@ToolApproval` or an `@ExternalTask`). The subclass lists the three classes `TelegramChannel` takes. Then list the settings, the client, the memory and the options in the application's `services`. The settings print no token, and the options are checked once, when they are built.
 
 ```ts
-import { Channel } from "@agboss/core";
+import { Channel, provide } from "@agboss/core";
+import type { ServiceEntry } from "@agboss/core";
+import { hours } from "@agboss/core/units";
 import {
   TelegramApiClient,
   TelegramChannel,
   TelegramChannelOptions,
   TelegramNoticeMemory,
+  TelegramSettings,
 } from "@agboss/telegram";
+import { RefundApproval } from "./refund.tool-approval.js";
 
-// the transport half of a channel, bound to your target
 @Channel({
   name: "refund-telegram",
+  description: "Asks a manager in Telegram",
   target: RefundApproval,
   ttl: hours(24),
   deps: [TelegramApiClient, TelegramNoticeMemory, TelegramChannelOptions],
 })
-class RefundTelegram extends TelegramChannel {}
+export class RefundTelegram extends TelegramChannel {}
+
+export const telegramServices: ServiceEntry[] = [
+  provide(TelegramSettings, new TelegramSettings({ botToken: process.env.TELEGRAM_BOT_TOKEN ?? "" })),
+  provide(TelegramChannelOptions, new TelegramChannelOptions({ chatId: "-1001234567890" })),
+  TelegramApiClient,
+  TelegramNoticeMemory,
+];
 ```
 
-List `TelegramSettings({ botToken })`, `TelegramApiClient`, `TelegramNoticeMemory` and `TelegramChannelOptions({ chatId })` in the application's `services`. The settings never print the token.
+### Where does a card go?
 
-## Answers come back one of two ways
+A card goes to the first assignee of the pause that is a chat (a number such as `-1001234567890`, or `@channelname`), else to the `chatId` of `TelegramChannelOptions`. With neither, `send` throws `TelegramChannel: no chatId and no assignee that is a chat`. The card shows the tool call and its input (escaped, cut at 2,000 characters) and the deadline when there is one.
 
-**Signed webhook** — `setWebhook` with a `secret_token` (16 to 256 of `A-Za-z0-9_-`):
+### How do I add buttons besides Approve and Reject?
+
+Give `TelegramChannelOptions` a `choices` list. Each choice has a `key` (1 to 35 of `A-Za-z0-9_-`, unique), a `label` and the `decision` that `app.resume` answers the pause with. Each choice is one more row under Approve and Reject. The same list must also be passed as `choices` to `telegramWebhookListener` or `startTelegramPolling`; a tap on a choice those do not know is answered "This button is not valid." and ignored.
 
 ```ts
-const listener = telegramWebhookListener(app, { secretToken });
-http.createServer(listener.handler).listen(8080);
-// on shutdown: server.close(); await listener.settled(); await app.close();
+import { TelegramChannelOptions } from "@agboss/telegram";
+
+export const choices = [{ key: "hold", label: "Hold", decision: { approved: false, reason: "hold" } }];
+export const options = new TelegramChannelOptions({ chatId: "@refund_desk", choices });
 ```
 
-A request without the exact `X-Telegram-Bot-Api-Secret-Token` is `401` before its body is read; the compare is constant time and fails closed. Telegram signs nothing else and stamps no time, so a redelivered update (the same `update_id`) is answered `200` and runs once.
+## How do answers come back from Telegram?
 
-**NAT-free `getUpdates`** — no inbound port, nothing to expose:
+`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card in a thread is passed to the pause's `@ChannelInterpreter` as `app.resume({ pauseId, reply })`. The pause's own `permitAnswer` still decides who may answer.
+
+### How do I run the signed webhook?
+
+Call `setWebhook` with a `secret_token` of 16 to 256 characters from `A-Za-z0-9_-`, then pass the same secret to `telegramWebhookListener`. A request without the exact `X-Telegram-Bot-Api-Secret-Token` header is answered `401` before its body is read; the comparison hashes both sides and uses `timingSafeEqual`, and an absent or repeated header fails closed.
 
 ```ts
-const polling = startTelegramPolling(app);
-// on shutdown: await polling.stop(); await app.close();
+import { createServer } from "node:http";
+import { telegramWebhookListener } from "@agboss/telegram";
+import type { TelegramApp } from "@agboss/telegram";
+import { choices } from "./choices.js";
+
+export async function serveWebhook(app: TelegramApp, secretToken: string) {
+  const listener = telegramWebhookListener(app, { secretToken, choices });
+  const server = createServer(listener.handler).listen(8080);
+  return async () => {
+    server.close();
+    await listener.settled(); // the requests in flight, before closing the application
+  };
+}
 ```
 
-Start it on every instance. One instance holds a single leader slot in the application's `RateLimitRepository` (a 15 s lease renewed every 5 s, keyed by a digest of the token) and polls; the others stand by, so a rolling deploy makes zero `409 Conflict` calls. `stop()` aborts the long poll in flight, waits for the update being handled, confirms the offset and frees the slot at once. Delete a webhook before polling.
+The listener answers `405` to anything but POST, `413` to a body over `maxBodyBytes` (256 KiB by default), `400` to a body that is not JSON, `403` when the person may not answer, `500` when handling failed (Telegram then delivers the update again), and `200` otherwise.
 
-## What a person can do
+### How do I poll with getUpdates instead?
 
-- Tap **Approve** or **Reject** (or a choice you add: `TelegramChannelOptions({ choices: [{ key, label, decision }] })`).
-- Reply to the card in a thread: the text goes to the pause's `@ChannelInterpreter` as `app.resume({ pauseId, reply })`.
+Call `startTelegramPolling(app)` on every instance; it opens no port. One instance holds the leader slot, a lease of 15 seconds renewed every 5 seconds in the application's `RateLimitRepository`, keyed by a digest of the token, and polls. The others stand by and take over when the lease frees or expires, so no two instances poll one bot at once. Delete the bot's webhook first.
 
-The person is `PauseActor { id: String(from.id) }`; the pause's `permitAnswer` decides whether they may answer (a refusal is `403` and a toast, nothing recorded). A button carries `agb:<action>:<22-char pause id>` (28 bytes of Telegram's 64) and nothing else: the tenant is read from the pause itself, so a button cannot answer another tenant's pause.
+```ts
+import { startTelegramPolling } from "@agboss/telegram";
+import type { TelegramApp } from "@agboss/telegram";
+import { choices } from "./choices.js";
 
-## Cards
+export function poll(app: TelegramApp) {
+  const polling = startTelegramPolling(app, { choices, longPollSeconds: 10 });
+  return () => polling.stop(); // abort the long poll, finish the update, confirm the offset, free the slot
+}
+```
 
-The card shows the tool call and its input (escaped, truncated), and is edited, once per `deliveryId`, when the pause closes (`Approved`, `Rejected`, `Expired`, `Cancelled`, ...), gets a new deadline, is about to expire or is reassigned. An edit that changes nothing (`message is not modified`) counts as done. A send with `ask.replaces` takes the replaced card's buttons off.
+### How are duplicates and restarts handled?
 
-## Offset and duplicates
+`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is answered `Settled` without a call, and a pause that is already closed answers "This request is already answered or closed." An update that fails three attempts is logged and set aside.
 
-The offset lives at Telegram: the poller asks for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates not yet confirmed. An update served twice is harmless — its pause is closed and the handler says so.
+## Who can answer a pause?
 
-## Limits
+Only a person Telegram has identified, through a button or a reply that belongs to the card. The button carries `agb:<action>:<22-character pause id>` (28 bytes of Telegram's 64) and nothing else; the tenant is read from the pause itself, so a button cannot answer another tenant's pause. The actor is `PauseActor { id: String(from.id) }`, and the tap must come from the card the pause was posted as.
 
-- A notice edits the card its `externalRef` (`chat:message`, as `send` returned it) names, on any pod; a pause with no ref is a no-op (logged at debug when the channel is given a `TelegramLog`). The per-pod `TelegramNoticeMemory` only dedupes by `deliveryId` and remembers the cards a replacing `send` takes the buttons off (its ask names the old pause by id alone).
-- Needs `@agboss/core` `0.1.3`.
+- **Wrong card:** a tap whose chat and message are not the pause's `externalRef` is refused as "This button is not valid."
+- **Refused person:** the pause's `permitAnswer` or respondent rule says no; the answer is `403` on the webhook, a toast, and nothing is recorded.
+- **Limits you can set:** `allowedChatIds` counts only taps and replies from those chats; `tenantId` answers only pauses of that tenant.
+- **Forged data:** `callback_data` is decoded only from the one canonical spelling the package writes; any other text is dropped.
+
+## What does a card look like as the pause moves on?
+
+`TelegramChannel` edits the card once per `deliveryId` when the pause closes, gets a new deadline, is about to expire or is reassigned. A closed card shows `Approved`, `Rejected`, `Answered`, `Expired`, `Cancelled`, `Withdrawn`, `Closed: the run ended` or `Reassigned` and loses its buttons; the other edits keep the buttons. An edit that changes nothing (`message is not modified`) counts as done. A send with `ask.replaces` takes the replaced card's buttons off.
+
+## What does the package remember in memory?
+
+`TelegramNoticeMemory` keeps, per pod, at most 10,000 `deliveryId` values and, for a replacing `send` only, the message of each pause the pod sent. It is not read to find a card to edit: notices use the event's `externalRef`. A pod that restarts forgets both, so a repeated notice edits the card once more, harmlessly.
+
+## What does @agboss/telegram never print?
+
+`@agboss/telegram` never puts the bot token, the webhook secret, a message body, a callback's data or a pause id in a log line or an error. `TelegramSettings` keeps the token in a private field, so `JSON.stringify`, `util.inspect` and `String` show only the API base URL. A failed `fetch` is reported as `no answer`, because its cause could print the URL, which holds the token. A `429` from Telegram waits `Retry-After` on the runtime clock, at most 60 seconds, and asks again twice at most.
+
+## How is @agboss/telegram tested?
+
+`@agboss/telegram` is tested on fakes only: a fake Bot API as a `fetch`, a fake board of pauses, a fake leader slot and the core's `VirtualClock`. There is no network and no Docker. `npm test` runs 12 test files and passes the core's `channelTransportContract`, including its shared-secret header cases, its binding check and its second-pod cases.
+
+```sh
+npm ci
+npm run check                      # root, format, suppressions, lint, types, knip, the tests
+MUTATION_SHARD=auth npm run test:mutation
+```
+
+### Which checks guard the package?
+
+Every pull request runs `npm run check` and a changelog check; two Stryker mutation shards (`auth` and `offset`, defined in [`scripts/mutation-shards.mjs`](https://github.com/agbossjs/telegram/blob/telegram-v0.1.3/scripts/mutation-shards.mjs)) gate at 100 % killed or justified, and a cold run of both repeats every night. The workflows are [`ci.yml`](https://github.com/agbossjs/telegram/blob/telegram-v0.1.3/.github/workflows/ci.yml) and [`mutation-nightly.yml`](https://github.com/agbossjs/telegram/blob/telegram-v0.1.3/.github/workflows/mutation-nightly.yml).
+
+- **`auth` shard:** the secret token, the order of checks in the webhook, the body limit and the button data.
+- **`offset` shard:** the leader lease, the loop that confirms an update only after it is handled, retries and the once-per-delivery notices.
+
+## Which licence covers @agboss/telegram?
+
+`@agboss/telegram` 0.1.3 is licensed under Apache-2.0, a permissive open-source licence that allows commercial use, modification and redistribution with attribution, as its [`LICENSE`](https://github.com/agbossjs/telegram/blob/telegram-v0.1.3/LICENSE) file and its [`package.json`](https://github.com/agbossjs/telegram/blob/telegram-v0.1.3/package.json) state.

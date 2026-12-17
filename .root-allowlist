@@ -1,5 +1,6 @@
 # Every tracked top-level entry (scripts/check-root.mjs, agbossjs/agboss#180, #1213). Add one only
 # if it belongs at the root; scripts, logs and notes go elsewhere.
+.github
 .gitignore
 .npmrc
 .nvmrc
@@ -7,6 +8,7 @@
 .prettierrc
 .root-allowlist
 changes
+CHANGELOG.md
 CLAUDE.md
 eslint.config.js
 eslint.tests.js
