@@ -1,6 +1,6 @@
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
-import { PauseClosedReason, PauseError } from "@agboss/core";
+import { PauseClosedReason, PauseError, PauseStatus } from "@agboss/core";
 import { describe, expect, it, vi } from "vitest";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 import { InFlight } from "../src/support/in-flight.js";
@@ -76,14 +76,10 @@ describe("what a click is checked against, in order", () => {
     expect(world.board.listings).toStrictEqual([]);
   });
 
-  it("asks for the pause across tenants, with its id, and says each outcome in its own words", async () => {
+  it("asks for the pause by its id, whoever's it is, and says each outcome in its own words", async () => {
     const { world, send } = setup();
     await send(approve(1, PAUSE_A));
-    expect(world.board.listings[0]).toStrictEqual({
-      allTenants: true,
-      includePauseIds: true,
-      pauseId: PAUSE_A,
-    });
+    expect(world.board.listings[0]).toStrictEqual({ pauseId: PAUSE_A });
     await send(approve(2, PAUSE_A));
     expect(toasts(world)).toStrictEqual([
       "Recorded.",
@@ -91,24 +87,18 @@ describe("what a click is checked against, in order", () => {
     ]);
   });
 
-  it("a listing that shows no pause id is no pause", async () => {
-    const world = new World();
-    const one = world.instance();
-    const hiding = {
-      ...one.app,
-      listPauses: async (query: Parameters<typeof one.app.listPauses>[0]) => {
-        world.board.open({ pauseId: PAUSE_A, tenantId: "t", externalRef: "100:101" });
-        const page = await world.board.listPauses(query);
-        return { items: page.items.map((item) => ({ ...item, pauseId: undefined })) };
-      },
-    };
-    const listener = telegramWebhookListener(hiding, { secretToken: SECRET });
-    const status = await listener.statusOf({
-      headers: { [SECRET_HEADER]: SECRET },
-      body: JSON.stringify(reply({ updateId: 1, fromId: 1, text: "yes", replyTo: 101 })),
+  it("a card whose pause is closed records nothing, by its button or by a reply, and the tap is told so", async () => {
+    const { world, send } = setup();
+    world.board.open({
+      pauseId: PAUSE_A,
+      tenantId: "tenant-1",
+      externalRef: "100:101",
+      status: PauseStatus.Resolved,
     });
-    expect(status).toBe(200);
+    expect(await send(approve(1, PAUSE_A))).toBe(200);
+    expect(await send(reply({ updateId: 2, fromId: 1, text: "yes", replyTo: 101 }))).toBe(200);
     expect(world.board.seen).toStrictEqual([]);
+    expect(toasts(world)).toStrictEqual(["This request is already answered or closed."]);
   });
 
   it.each([

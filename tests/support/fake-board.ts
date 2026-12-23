@@ -1,6 +1,6 @@
-import { PauseError, PauseKind, PauseRespondent, PauseStatus } from "@agboss/core";
-import type { ListedPause, ResumeOptions, ResumeRequest } from "@agboss/core";
-import type { AllTenantsQuery } from "../../src/support/telegram-app.js";
+import { PauseError, PauseKind, PauseStatus } from "@agboss/core";
+import type { ResumeOptions, ResumeRequest } from "@agboss/core";
+import type { ChannelPause, ChannelPauseQuery } from "@agboss/core/channel-transport";
 
 /** What a test says of a pause it opens. */
 export interface BoardPause {
@@ -9,6 +9,8 @@ export interface BoardPause {
   readonly externalRef?: string;
   /** The `@Channel` it was asked through; default `refund-telegram`. */
   readonly channel?: string;
+  /** Default: still open. */
+  readonly status?: PauseStatus;
 }
 
 /** One `enqueueResume` as the application saw it. */
@@ -23,7 +25,7 @@ export interface SeenAnswer {
  */
 export class FakeBoard {
   readonly seen: SeenAnswer[] = [];
-  readonly listings: AllTenantsQuery[] = [];
+  readonly listings: ChannelPauseQuery[] = [];
   readonly #open = new Map<string, BoardPause>();
   readonly #refused = new Set<string>();
   #gate: Promise<void> | undefined;
@@ -63,7 +65,7 @@ export class FakeBoard {
   /** The answers that were recorded, in order. */
   readonly answered: SeenAnswer[] = [];
 
-  listPauses(query: AllTenantsQuery): Promise<{ items: ListedPause[] }> {
+  findPauses(query: ChannelPauseQuery): Promise<{ items: ChannelPause[] }> {
     this.listings.push(query);
     if (this.#listFailures > 0) {
       this.#listFailures -= 1;
@@ -104,23 +106,13 @@ export class FakeBoard {
   }
 }
 
-const listed = (pause: BoardPause): ListedPause => ({
+const listed = (pause: BoardPause): ChannelPause => ({
   pauseId: pause.pauseId,
-  pauseKey: `key-${pause.pauseId.slice(0, 6)}`,
   tenantId: pause.tenantId,
   kind: PauseKind.Approval,
-  respondent: PauseRespondent.Delegate,
-  step: "clerk-agent",
   target: "refund-tool-approval",
   channel: pause.channel ?? "refund-telegram",
-  input: { amount: 10 },
-  toolCall: { callId: "call-1", tool: "refund" },
-  trail: [],
-  childExecutionId: undefined,
-  itemIndex: undefined,
-  status: PauseStatus.Pending,
-  rootExecutionId: "root-1",
-  threadId: "thread-1",
+  status: pause.status ?? PauseStatus.Pending,
   askedAt: new Date("2026-01-05T09:00:00.000Z"),
   ...(pause.externalRef === undefined ? {} : { externalRef: pause.externalRef }),
 });

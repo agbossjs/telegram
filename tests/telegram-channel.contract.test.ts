@@ -7,14 +7,15 @@ import {
 } from "@agboss/core/testing/contracts";
 import type { ChannelTransportHarness, TransportAnswer } from "@agboss/core/testing/contracts";
 import type { ResumeOptions, ResumeRequest } from "@agboss/core";
+import type { ChannelPauseQuery } from "@agboss/core/channel-transport";
 import { testSecret } from "@agboss/core/testing";
 import { TelegramChannel } from "../src/channel/telegram-channel.js";
 import { TelegramChannelOptions } from "../src/channel/telegram-channel-options.js";
 import { TelegramNoticeMemory } from "../src/channel/telegram-notice-memory.js";
 import { parseRef } from "../src/client/bot-methods.js";
 import { startTelegramPolling } from "../src/polling/start-telegram-polling.js";
-import type { AllTenantsQuery } from "../src/support/telegram-app.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
+import { channelPauses } from "./support/channel-pauses.setup.js";
 import { FakeRateLimits } from "./support/fake-leases.js";
 import { FakeTelegram } from "./support/fake-telegram.js";
 import { instanceOf } from "./support/stack.js";
@@ -41,7 +42,8 @@ channelTransportContract({
     const limits = new FakeRateLimits(clock);
     // the contract's fake application records an answer in `resume` only (agbossjs/agboss#1520); the transport queues it
     const board = {
-      listPauses: (query: AllTenantsQuery) => app.listPauses(query),
+      findPauses: ({ pauseId, externalRef }: ChannelPauseQuery) =>
+        app.listPauses({ allTenants: true, pauseId, externalRef }).then(channelPauses),
       enqueueResume: (request: ResumeRequest, options?: ResumeOptions) =>
         app.resume(request, options),
     };

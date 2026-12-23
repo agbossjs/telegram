@@ -31,10 +31,10 @@ npm install @agboss/core @agboss/telegram
 
 ## How do I send a pause to Telegram?
 
-To send a pause to Telegram, subclass `TelegramChannel` under `@Channel` and bind it to the pause target (a `@ToolApproval` or an `@ExternalTask`). The subclass lists the three classes `TelegramChannel` takes. Then list the settings, the client, the memory and the options in the application's `services`. The settings print no token, and the options are checked once, when they are built.
+To send a pause to Telegram, subclass `TelegramChannel` under `@Channel` and bind it to the pause target (a `@ToolApproval` or an `@ExternalTask`). The subclass lists the three classes `TelegramChannel` takes. Give the settings and the options as subclasses with a constructor of no parameters, since the container creates every class it is given (`provide(TelegramSettings, new TelegramSettings(…))` is refused), and list them with the client and the memory in the application's `services`. The settings print no token, and the options are checked once, when they are built.
 
 ```ts
-import { Channel, provide } from "@agboss/core";
+import { Channel, Injectable } from "@agboss/core";
 import type { ServiceEntry } from "@agboss/core";
 import { hours } from "@agboss/core/units";
 import {
@@ -55,9 +55,23 @@ import { RefundApproval } from "./refund.tool-approval.js";
 })
 export class RefundTelegram extends TelegramChannel {}
 
+@Injectable({ effect: "pure" })
+class BotSettings extends TelegramSettings {
+  constructor() {
+    super({ botToken: process.env.TELEGRAM_BOT_TOKEN ?? "" });
+  }
+}
+
+@Injectable({ effect: "pure" })
+class CardOptions extends TelegramChannelOptions {
+  constructor() {
+    super({ chatId: "-1001234567890" });
+  }
+}
+
 export const telegramServices: ServiceEntry[] = [
-  provide(TelegramSettings, new TelegramSettings({ botToken: process.env.TELEGRAM_BOT_TOKEN ?? "" })),
-  provide(TelegramChannelOptions, new TelegramChannelOptions({ chatId: "-1001234567890" })),
+  BotSettings,
+  CardOptions,
   TelegramApiClient,
   TelegramNoticeMemory,
 ];
@@ -67,7 +81,7 @@ export const telegramServices: ServiceEntry[] = [
 
 A card goes to the first assignee of the pause that is a chat (a number such as `-1001234567890`, or `@channelname`), else to the `chatId` of `TelegramChannelOptions`. With neither, `send` throws `TelegramChannel: no chatId and no assignee that is a chat`. The card shows the tool call and its input (escaped, cut at 2,000 characters) and the deadline when there is one. Every part has a limit, so a card always fits Telegram's 4,096 characters.
 
-The ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, says how to answer (the value itself for one field, a JSON object for several) and has no Approve and Reject.
+The ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, with what it means, says what to write (the core's own `expectedReply`: a plain value, or a JSON object of the missing fields) and has no Approve and Reject. The core reads such a reply without a model; one that nobody can read is answered with what it waits for.
 
 ### How do I add buttons besides Approve and Reject?
 
@@ -83,6 +97,8 @@ export const options = new TelegramChannelOptions({ chatId: "@refund_desk", choi
 ## How do answers come back from Telegram?
 
 `@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card is passed on as `app.enqueueResume({ pauseId, reply })` and read by the pause's `@ChannelInterpreter`. The pause's own `permitAnswer` still decides who may answer.
+
+Give the webhook or the poller the application that `createApp` returned, not an object that wraps it. A pause is found by its card's exact reference with the core's `findChannelPauses`, which works on the instance; `app.listPauses` masks that reference by the application's PII policies, and a group's id reads like a phone number.
 
 An answer is recorded with `app.enqueueResume`, and Telegram is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so no answer waits for one and an `Ingress` instance can take answers. Both functions throw at the start when the application has no `enqueueResume` (`@agboss/core` before 0.1.4); there is no fallback to `app.resume`. Keep at least one instance that runs work, or recorded answers wait for it.
 

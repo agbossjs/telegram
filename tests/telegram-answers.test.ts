@@ -129,6 +129,14 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       "I could not read that as an answer.",
     ],
     [
+      "UninterpretableReply that knows what it waits for",
+      new PauseError.UninterpretableReply({
+        message: "x",
+        expected: "a plain value: <whole number>",
+      }),
+      "I could not read that as an answer. Please write a plain value: <whole number>.",
+    ],
+    [
       "ChannelInterpreterMissing",
       new PauseError.ChannelInterpreterMissing({ message: "x" }),
       UNFIT,

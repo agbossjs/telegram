@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { PauseError } from "@agboss/core";
+import type { ChannelPauseQuery } from "@agboss/core/channel-transport";
 import { describe, expect, it } from "vitest";
 import { codeOf } from "../src/support/error-code.js";
 import { SecretToken } from "../src/webhook/secret-token.js";
@@ -82,8 +83,8 @@ describe("a click is bound to the card its pause was posted as", () => {
     const { world, one } = setup();
     const lying = {
       ...one.app,
-      listPauses: async (query: Parameters<typeof one.app.listPauses>[0]) => {
-        const page = await world.board.listPauses(query);
+      findPauses: async (query: ChannelPauseQuery) => {
+        const page = await world.board.findPauses(query);
         return {
           items: page.items.map((item) => ({
             ...item,

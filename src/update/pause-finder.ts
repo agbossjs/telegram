@@ -1,4 +1,5 @@
-import type { ListedPause } from "@agboss/core";
+import { PauseStatus } from "@agboss/core";
+import { findChannelPauses, type ChannelPause } from "@agboss/core/channel-transport";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { CallbackQuery } from "./telegram-update.js";
 
@@ -14,41 +15,41 @@ export interface PauseScope {
   readonly channel?: string;
 }
 
-/** A pause with the id it can be answered by. */
-export type AnswerablePause = ListedPause & { readonly pauseId: string };
-
-const hasId = (pause: ListedPause): pause is AnswerablePause => pause.pauseId !== undefined;
-
-/** Finds the pause an update answers, and tells whether it is one this bot may answer. */
+/**
+ * Finds the pause an update answers, and tells whether it is one this bot may answer. It reads a pause's card reference as
+ * `send` returned it: `app.listPauses` shows a masked one, which may equal no message.
+ */
 export class PauseFinder {
   constructor(
     private readonly app: TelegramApp,
     private readonly scope: PauseScope,
   ) {}
 
-  /** The open pause a button names, whoever it belongs to: `isCardOf` tells whether the click may answer it. */
-  async named(pauseId: string): Promise<AnswerablePause | undefined> {
-    const page = await this.app.listPauses({ allTenants: true, includePauseIds: true, pauseId });
-    return page.items.filter(hasId).find((one) => one.pauseId === pauseId);
+  /** The pause a button names, open or closed, whoever it belongs to: `isCardOf` tells whether the click may answer it. */
+  async named(pauseId: string): Promise<ChannelPause | undefined> {
+    const { items } = await findChannelPauses(this.app, { pauseId });
+    return items.find((one) => one.pauseId === pauseId);
   }
 
   /** Every open pause of this bot's whose card is `externalRef`: a reply answers it only when it is one. */
-  async cardsAt(externalRef: string): Promise<readonly AnswerablePause[]> {
-    const query = { allTenants: true, includePauseIds: true, externalRef } as const;
-    const page = await this.app.listPauses(query);
-    return page.items
-      .filter(hasId)
-      .filter((one) => one.externalRef === externalRef && this.#isInScope(one));
+  async cardsAt(externalRef: string): Promise<readonly ChannelPause[]> {
+    const { items } = await findChannelPauses(this.app, { externalRef });
+    return items.filter(
+      (one) =>
+        one.status === PauseStatus.Pending &&
+        one.externalRef === externalRef &&
+        this.#isInScope(one),
+    );
   }
 
   /** The click came from the card this pause was posted as, by this bot, for the tenant it serves. */
-  isCardOf(pause: ListedPause, click: CallbackQuery): boolean {
+  isCardOf(pause: ChannelPause, click: CallbackQuery): boolean {
     // a click with no chat or message spells "undefined:…", which no card's reference does
     const ref = `${String(click.chatId)}:${String(click.messageId)}`;
     return this.#isInScope(pause) && pause.externalRef === ref;
   }
 
-  #isInScope(pause: ListedPause): boolean {
+  #isInScope(pause: ChannelPause): boolean {
     const { tenantId, channel } = this.scope;
     return (
       (tenantId === undefined || pause.tenantId === tenantId) &&

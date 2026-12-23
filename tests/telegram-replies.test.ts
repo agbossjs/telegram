@@ -26,7 +26,7 @@ describe("a threaded reply answers the pause whose card it replies to", () => {
         options: { tenantId: "tenant-1", actor: { id: "1001" } },
       },
     ]);
-    expect(world.board.listings[0]).toMatchObject({ externalRef: "100:101", allTenants: true });
+    expect(world.board.listings[0]).toStrictEqual({ externalRef: "100:101" });
   });
 
   it("a message that replies to nothing, or to no card of ours, is ignored", async () => {

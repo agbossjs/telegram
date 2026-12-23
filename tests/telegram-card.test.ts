@@ -9,6 +9,7 @@ const field = (name: string, producers: readonly string[] = ["quote"]) => ({
   field: name,
   slot: `pay.${name}`,
   dtoName: "Money",
+  description: "value: how much",
   producers,
 });
 const askOf = (...expected: ReturnType<typeof field>[]) => ({
@@ -16,6 +17,7 @@ const askOf = (...expected: ReturnType<typeof field>[]) => ({
   node: "pay",
   fields: expected.map((one) => one.field),
   expected,
+  expectedReply: "a plain value: <number>",
 });
 /** The text as Telegram counts it: its entities parsed. */
 const plain = (html: string): string =>
@@ -29,23 +31,17 @@ const buttons = (input: unknown, choices = [{ key: "hold", label: "Hold", decisi
   keyboardOf({ pauseId: PAUSE, input }, choices).map((row) => row.map((one) => one.text));
 
 describe("the ask for a missing input", () => {
-  it("has one line per field and says how to answer with one JSON object", () => {
+  it("has one line per field, what it means first, and says what the core reads as an answer", () => {
     const text = renderCard({ input: askOf(field("amount"), field("currency", [])) }, OPEN);
     expect(text).toBe(
       [
         "<b>Answer needed</b>",
         "<pre>workflow: refund-flow",
         "node: pay",
-        "amount: Money (slot pay.amount, from quote)",
-        "currency: Money (slot pay.currency)</pre>",
-        'To answer, reply to this message with JSON: {"amount": …, "currency": …}',
+        "amount: value: how much (Money, slot pay.amount, from quote)",
+        "currency: value: how much (Money, slot pay.currency)</pre>",
+        "To answer, reply to this message with a plain value: &lt;number&gt;",
       ].join("\n"),
-    );
-  });
-
-  it("takes the value itself when one field is missing", () => {
-    expect(renderCard({ input: askOf(field("amount", ["quote", "fx"])) }, OPEN)).toContain(
-      'from quote, fx)</pre>\nTo answer, reply to this message with the value, or with JSON: {"amount": …}',
     );
   });
 
@@ -55,7 +51,7 @@ describe("the ask for a missing input", () => {
       { isOpen: false, status: "Answered" },
     );
     expect(text).not.toContain("To answer");
-    expect(text).toMatch(/amount: Money .*<\/pre>\n<b>Answered<\/b>$/);
+    expect(text).toMatch(/amount: value: how much .*<\/pre>\n<b>Answered<\/b>$/);
   });
 
   it("offers no Approve / Reject, only the application's own choices", () => {
@@ -68,10 +64,10 @@ describe("the ask for a missing input", () => {
     const many = Array.from({ length: 200 }, (_, i) => field(`field_${String(i)}`));
     const text = plain(renderCard({ input: askOf(...many) }, OPEN));
     const [, left] = /… and (\d+) more not shown/.exec(text) ?? [];
-    const shown = text.split("\n").filter((one) => /^field_\d+: Money \(.*\)$/.test(one));
+    const shown = text.split("\n").filter((one) => /^field_\d+: value: how much \(.*\)$/.test(one));
     expect(shown.length + Number(left)).toBe(200);
     const long = plain(renderCard({ input: askOf(field("a".repeat(5_000)), field("b")) }, OPEN));
-    expect(long).toContain("\nb: Money (slot pay.b, from quote)");
+    expect(long).toContain("\nb: value: how much (Money, slot pay.b, from quote)");
   });
 
   it.each<[string, unknown]>([
@@ -84,6 +80,11 @@ describe("the ask for a missing input", () => {
     ["producers that are no texts", { ...askOf(), expected: [{ ...field("a"), producers: [1] }] }],
     ["a workflow that is no text", { ...askOf(field("a")), workflow: 1 }],
     ["a node that is no text", { ...askOf(field("a")), node: 1 }],
+    [
+      "a field that says not what it means",
+      { ...askOf(), expected: [{ ...field("a"), description: undefined }] },
+    ],
+    ["no word on the reply", { ...askOf(field("a")), expectedReply: undefined }],
     ["fields that are no texts", { ...askOf(field("a")), fields: [1] }],
     ["fields that are no list", { ...askOf(field("a")), fields: "a" }],
     ["expected that is no list", { ...askOf(), expected: "a" }],

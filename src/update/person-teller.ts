@@ -1,3 +1,4 @@
+import { clip } from "../channel/card-text.js";
 import { answerCallback, sendMessage } from "../client/bot-methods.js";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import { codeOf } from "../support/error-code.js";
@@ -7,6 +8,8 @@ import { BoundedMap } from "./bounded-map.js";
 import type { CallbackQuery, TextMessage } from "./telegram-update.js";
 
 const TOASTED_LIMIT = 10_000;
+/** Telegram takes 4096 characters in a message. */
+const MAX_TEXT = 4096;
 
 /**
  * Tells a person what became of their tap or reply, beside the delivery: Telegram is acknowledged when the answer is
@@ -53,9 +56,12 @@ export class PersonTeller {
   }
 
   #send(chatId: number, replyTo: number, text: string): void {
-    this.#track(sendMessage(this.client, String(chatId), text, { replyTo }), (code) => {
-      this.log.warn("telegram.send-failed", `sendMessage failed: ${code}`);
-    });
+    this.#track(
+      sendMessage(this.client, String(chatId), clip(text, MAX_TEXT), { replyTo }),
+      (code) => {
+        this.log.warn("telegram.send-failed", `sendMessage failed: ${code}`);
+      },
+    );
   }
 
   #track(work: Promise<unknown>, onFailed: (code: string) => void): void {

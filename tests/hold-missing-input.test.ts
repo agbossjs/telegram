@@ -28,9 +28,22 @@ const INPUT = {
   node: "pay",
   fields: ["amount", "currency"],
   expected: [
-    { field: "amount", slot: "pay.amount", dtoName: "Money", producers: ["quote"] },
-    { field: "currency", slot: "pay.currency", dtoName: "Text", producers: ["quote", "fx"] },
+    {
+      field: "amount",
+      slot: "pay.amount",
+      dtoName: "Money",
+      description: "value: how much",
+      producers: ["quote"],
+    },
+    {
+      field: "currency",
+      slot: "pay.currency",
+      dtoName: "Text",
+      description: "code: in which currency",
+      producers: ["quote", "fx"],
+    },
   ],
+  expectedReply: 'a JSON object: {"amount": {"value": <number>}, "currency": {"code": <text>}}',
 };
 const REPLY = "amount 12, currency EUR";
 const RESUMED = {
@@ -57,15 +70,16 @@ const answer = (updateId: number, text: string) =>
   reply({ updateId, fromId: 1001, text, replyTo: card });
 const post = (listener: ReturnType<typeof telegramWebhookListener>, update: object) =>
   listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
-const pending = async () =>
-  (await world.board.listPauses({ allTenants: true, pauseId: PAUSE_A })).items.length;
+const pending = async () => (await world.board.findPauses({ pauseId: PAUSE_A })).items.length;
 
 describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
   it("shows every expected field on its own line and how to answer, with no Approve / Reject", () => {
     expect(world.telegram.sent).toHaveLength(1);
     const params = world.telegram.sent[0]?.params;
-    expect(params?.text).toContain("\namount: Money (slot pay.amount, from quote)\n");
-    expect(params?.text).toContain('with JSON: {"amount": …, "currency": …}');
+    expect(params?.text).toContain(
+      "\namount: value: how much (Money, slot pay.amount, from quote)\n",
+    );
+    expect(params?.text).toContain("To answer, reply to this message with a JSON object: {");
     expect(params?.reply_markup).toStrictEqual({ inline_keyboard: [] });
   });
 
@@ -88,11 +102,15 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
   });
 
   it("a reply the interpreter cannot read is told so and leaves the pause pending; the next one answers it", async () => {
-    world.board.fail(new PauseError.UninterpretableReply({ message: "no value" }));
+    world.board.fail(
+      new PauseError.UninterpretableReply({ message: "no value", expected: INPUT.expectedReply }),
+    );
     const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
     expect(await post(listener, answer(1, "hm, let me think"))).toBe(200);
     expect(await pending()).toBe(1);
-    expect(world.telegram.sent.at(-1)?.params.text).toBe("I could not read that as an answer.");
+    expect(world.telegram.sent.at(-1)?.params.text).toBe(
+      `I could not read that as an answer. Please write ${INPUT.expectedReply}.`,
+    );
     expect(await post(listener, answer(2, REPLY))).toBe(200);
     expect(world.board.seen.at(-1)).toStrictEqual(RESUMED);
     expect(await pending()).toBe(0);

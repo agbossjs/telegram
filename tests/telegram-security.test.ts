@@ -239,9 +239,7 @@ describe("a duplicate answer is idempotent", () => {
     expect(one.logger.errors.map((entry) => entry.code)).toStrictEqual(["telegram.webhook-failed"]);
     expect(await send(listener, approve(1, PAUSE_A), SECRET)).toBe(200);
     expect(world.board.seen).toHaveLength(2);
-    expect(
-      (await world.board.listPauses({ allTenants: true, pauseId: PAUSE_A })).items,
-    ).toStrictEqual([]);
+    expect((await world.board.findPauses({ pauseId: PAUSE_A })).items).toStrictEqual([]);
   });
 });
 

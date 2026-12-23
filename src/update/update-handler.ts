@@ -1,4 +1,5 @@
-import type { ResumeRequest, W3CTraceContext } from "@agboss/core";
+import { PauseStatus, type ResumeRequest, type W3CTraceContext } from "@agboss/core";
+import type { ChannelPause } from "@agboss/core/channel-transport";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramChoice } from "../channel/telegram-channel-options.js";
 import { CallbackAction, decodeCallback } from "../codec/callback-data.js";
@@ -7,7 +8,7 @@ import type { TelegramApp } from "../support/telegram-app.js";
 import type { TelegramLog } from "../support/telegram-log.js";
 import { CLOSED, refusalOf, type AnswerRefusal } from "./answer-refusal.js";
 import { BoundedMap } from "./bounded-map.js";
-import { PauseFinder, type AnswerablePause, type PauseScope } from "./pause-finder.js";
+import { PauseFinder, type PauseScope } from "./pause-finder.js";
 import { PersonTeller } from "./person-teller.js";
 import type { CallbackQuery, TelegramUpdate, TextMessage } from "./telegram-update.js";
 import { UpdateStatus } from "./update-status.js";
@@ -102,7 +103,9 @@ export class TelegramUpdateHandler {
       return UpdateStatus.Ignored;
     }
     const refusal =
-      pause === undefined ? CLOSED : await this.#record(pause, { decision }, click.fromId, trace);
+      pause?.status !== PauseStatus.Pending
+        ? CLOSED
+        : await this.#record(pause, { decision }, click.fromId, trace);
     this.#person.click(click, refusal?.text ?? "Recorded.");
     return refusal?.status ?? UpdateStatus.Applied;
   }
@@ -146,7 +149,7 @@ export class TelegramUpdateHandler {
 
   /** Records the answer to `pause` of Telegram user `fromId`, in the tenant the pause itself names; the refusal, if any. */
   async #record(
-    { pauseId, tenantId }: AnswerablePause,
+    { pauseId, tenantId }: ChannelPause,
     answer: Answer,
     fromId: number,
     traceContext: W3CTraceContext | undefined,
