@@ -65,7 +65,9 @@ export const telegramServices: ServiceEntry[] = [
 
 ### Where does a card go?
 
-A card goes to the first assignee of the pause that is a chat (a number such as `-1001234567890`, or `@channelname`), else to the `chatId` of `TelegramChannelOptions`. With neither, `send` throws `TelegramChannel: no chatId and no assignee that is a chat`. The card shows the tool call and its input (escaped, cut at 2,000 characters) and the deadline when there is one.
+A card goes to the first assignee of the pause that is a chat (a number such as `-1001234567890`, or `@channelname`), else to the `chatId` of `TelegramChannelOptions`. With neither, `send` throws `TelegramChannel: no chatId and no assignee that is a chat`. The card shows the tool call and its input (escaped, cut at 2,000 characters) and the deadline when there is one. Every part has a limit, so a card always fits Telegram's 4,096 characters.
+
+The ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, says how to answer (the value itself for one field, a JSON object for several) and has no Approve and Reject.
 
 ### How do I add buttons besides Approve and Reject?
 
@@ -152,7 +154,7 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 
 ## What does a card look like as the pause moves on?
 
-`TelegramChannel` edits the card once per `deliveryId` when the pause closes, gets a new deadline, is about to expire or is reassigned. A closed card shows `Approved`, `Rejected`, `Answered`, `Expired`, `Cancelled`, `Withdrawn`, `Closed: the run ended` or `Reassigned` and loses its buttons; the other edits keep the buttons. An edit that changes nothing (`message is not modified`) counts as done. A send with `ask.replaces` takes the replaced card's buttons off.
+`TelegramChannel` edits the card once per `deliveryId` when the pause closes, gets a new deadline, is about to expire or is reassigned. A closed card shows `Approved`, `Rejected`, `Answered`, `Expired`, `Cancelled`, `Withdrawn`, `Closed: the run ended` or `Reassigned` and loses its buttons; the other edits keep the buttons. An edit that changes nothing (`message is not modified`) counts as done. A send with `ask.replaces` takes the replaced card's buttons off. Telegram has no idempotency key for `sendMessage`, so a send the core repeats after a crash may post a second card; the pause is bound to the one its `externalRef` names.
 
 ## What does the package remember in memory?
 

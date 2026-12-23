@@ -24,6 +24,9 @@ export interface TelegramNotice extends CardSubject {
   readonly externalRef?: string;
 }
 
+const closedCard = (event: TelegramNotice, status: string): string =>
+  renderCard(event, { status, isOpen: false });
+
 /**
  * The transport half of a `@Channel`: cards with inline buttons out, status edits back. It is not decorated — a project
  * binds it to its target with a subclass, which keeps the dependencies:
@@ -47,9 +50,9 @@ export class TelegramChannel {
     const sent = await sendMessage(
       this.client,
       this.options.chatOf(ask.assignees),
-      renderCard(ask),
+      renderCard(ask, { isOpen: true }),
       {
-        keyboard: keyboardOf(ask.pauseId, this.options.choices),
+        keyboard: keyboardOf(ask, this.options.choices),
       },
     );
     this.memory.remember(ask.pauseId, sent);
@@ -60,7 +63,7 @@ export class TelegramChannel {
     event: TelegramNotice & { readonly reason: PauseClosedReason; readonly answer?: unknown },
   ): Promise<void> {
     return this.#once(event, (at) =>
-      editMessage(this.client, at, renderCard(event, closedStatus(event.reason, event.answer))),
+      editMessage(this.client, at, closedCard(event, closedStatus(event.reason, event.answer))),
     );
   }
 
@@ -79,19 +82,19 @@ export class TelegramChannel {
     return this.#once(event, (at) =>
       event.channel === event.previousChannel
         ? this.#keepOpen(event, at, "Reassigned")
-        : editMessage(this.client, at, renderCard(event, "Reassigned to another channel")),
+        : editMessage(this.client, at, closedCard(event, "Reassigned to another channel")),
     );
   }
 
   onPauseAnswerNotTaken(event: TelegramNotice): Promise<void> {
     return this.#once(event, (at) =>
-      editMessage(this.client, at, renderCard(event, "Answer not applied: the run ended first")),
+      editMessage(this.client, at, closedCard(event, "Answer not applied: the run ended first")),
     );
   }
 
   onPauseJoinFailed(event: TelegramNotice & { readonly errorCode: string }): Promise<void> {
     return this.#once(event, (at) =>
-      editMessage(this.client, at, renderCard(event, `Step failed: ${event.errorCode}`)),
+      editMessage(this.client, at, closedCard(event, `Step failed: ${event.errorCode}`)),
     );
   }
 
@@ -100,8 +103,8 @@ export class TelegramChannel {
     return editMessage(
       this.client,
       at,
-      renderCard(event, status),
-      keyboardOf(event.pauseId, this.options.choices),
+      renderCard(event, { status, isOpen: true }),
+      keyboardOf(event, this.options.choices),
     );
   }
 

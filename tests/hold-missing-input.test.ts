@@ -61,14 +61,15 @@ const pending = async () =>
   (await world.board.listPauses({ allTenants: true, pauseId: PAUSE_A })).items.length;
 
 describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
-  it("renders the node and every expected field — slot, shape and producers — in the card, whole", () => {
+  it("shows every expected field on its own line and how to answer, with no Approve / Reject", () => {
     expect(world.telegram.sent).toHaveLength(1);
-    expect(world.telegram.sent[0]?.params.text).toBe(
-      `<b>Answer needed</b>\n<pre>${JSON.stringify(INPUT, null, 2)}</pre>`,
-    );
+    const params = world.telegram.sent[0]?.params;
+    expect(params?.text).toContain("\namount: Money (slot pay.amount, from quote)\n");
+    expect(params?.text).toContain('with JSON: {"amount": …, "currency": …}');
+    expect(params?.reply_markup).toStrictEqual({ inline_keyboard: [] });
   });
 
-  it("takes a person's free-text answer by webhook: the pause is resumed with their words", async () => {
+  it("takes a person's free-text answer by webhook: their words are recorded for the pause", async () => {
     const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
     expect(await post(listener, answer(1, REPLY))).toBe(200);
     expect(world.board.seen).toStrictEqual([RESUMED]);

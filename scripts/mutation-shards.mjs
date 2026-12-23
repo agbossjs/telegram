@@ -47,6 +47,9 @@ export const SHARDS = {
       "src/update/bounded-map.ts",
       "src/channel/telegram-notice-memory.ts",
       "src/channel/telegram-channel.ts",
+      "src/channel/card.ts",
+      "src/channel/card-text.ts",
+      "src/channel/missing-input.ts",
       "src/channel/status.ts",
     ],
     tests: [
@@ -55,6 +58,7 @@ export const SHARDS = {
       "tests/telegram-held-update.test.ts",
       "tests/telegram-inbound-report.test.ts",
       "tests/telegram-channel.test.ts",
+      "tests/telegram-card.test.ts",
       "tests/telegram-channel.contract.test.ts",
     ],
   },
