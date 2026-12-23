@@ -1,7 +1,8 @@
 import { Clock, Logger, RateLimitRepository } from "@agboss/core";
+import { assertTakesChannelAnswers } from "@agboss/core/channel-transport";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
 import { TelegramSettings } from "../client/telegram-settings.js";
-import { assertQueuesAnswers, type TelegramApp } from "../support/telegram-app.js";
+import type { TelegramApp } from "../support/telegram-app.js";
 import { TelegramLog } from "../support/telegram-log.js";
 import { TelegramUpdateHandler } from "../update/update-handler.js";
 import type { UpdateHandlerOptions } from "../update/update-handler.js";
@@ -26,13 +27,13 @@ export interface TelegramPollingHandle {
  * `startTelegramPolling(app, options)` — NAT-free answers, no inbound port. Call it on the built application of every
  * instance: one holds the leader slot (`RateLimitRepository`, 15 s lease renewed every 5 s) and polls, the rest stand
  * by, so a rolling deploy never makes Telegram answer `409 Conflict`. A webhook set on the bot must be deleted first.
- * Throws when the application cannot record an answer for a worker (`app.enqueueResume`).
+ * Throws when nobody would continue an answer recorded on this instance.
  */
 export function startTelegramPolling(
   app: TelegramApp,
   options: TelegramPollingOptions = {},
 ): TelegramPollingHandle {
-  assertQueuesAnswers(app);
+  assertTakesChannelAnswers(app);
   const clock = app.resolve(Clock);
   const log = new TelegramLog(app.resolve(Logger), clock);
   const client = app.resolve(TelegramApiClient);

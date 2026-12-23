@@ -16,6 +16,8 @@ export interface TextMessage {
   readonly chatId: number;
   readonly messageId: number;
   readonly text: string;
+  /** Sent on behalf of a chat (an anonymous administrator): `fromId` is a stand-in of Telegram's, no person. */
+  readonly isOnBehalfOfChat: boolean;
   /** The message it answers (a threaded reply); absent for a message that answers none. */
   readonly replyToMessageId?: number;
 }
@@ -44,9 +46,13 @@ function callbackOf(raw: unknown): CallbackQuery | undefined {
   };
 }
 
+/** The id of a person; another bot's message is no answer. The stand-in of a chat is a bot too, and is told apart later. */
+const personIdOf = (from: Record<string, unknown>, isChat: boolean): number | undefined =>
+  from.is_bot === true && !isChat ? undefined : integerOf(from.id);
+
 function messageOf(raw: unknown): TextMessage | undefined {
   if (!isRecord(raw) || !isRecord(raw.from) || !isRecord(raw.chat)) return undefined;
-  const fromId = integerOf(raw.from.id);
+  const fromId = personIdOf(raw.from, raw.sender_chat !== undefined);
   const chatId = integerOf(raw.chat.id);
   const messageId = integerOf(raw.message_id);
   const text = textOf(raw.text);
@@ -60,6 +66,7 @@ function messageOf(raw: unknown): TextMessage | undefined {
     chatId,
     messageId,
     text,
+    isOnBehalfOfChat: raw.sender_chat !== undefined,
     ...(replied === undefined ? {} : { replyToMessageId: replied }),
   };
 }

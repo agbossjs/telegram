@@ -176,18 +176,15 @@ describe("small guards", () => {
   });
 
   it("any failure other than a closed pause fails the update; a closed one settles", async () => {
-    for (const error of [
-      new PauseError.NotPaused({ message: "x" }),
-      new PauseError.UnknownPause({ message: "x" }),
-    ]) {
+    const gone = setup();
+    gone.world.board.fail(new PauseError.UnknownPause({ message: "x" }));
+    expect(await gone.send(approve(1, PAUSE_A))).toBe(200);
+    expect(toasts(gone.world)).toStrictEqual(["This request is closed."]);
+    for (const error of [new PauseError.NotPaused({ message: "x" }), new Error("boom")]) {
       const { world, send } = setup();
       world.board.fail(error);
-      expect(await send(approve(1, PAUSE_A))).toBe(200);
-      expect(toasts(world)).toStrictEqual(["This request is already answered or closed."]);
+      expect(await send(approve(1, PAUSE_A))).toBe(500);
     }
-    const { world, send } = setup();
-    world.board.fail(new Error("boom"));
-    expect(await send(approve(1, PAUSE_A))).toBe(500);
   });
 
   it("a Reject tap answers approved: false", async () => {

@@ -10,11 +10,3 @@ export interface TelegramApp {
   enqueueResume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown>;
   resolve: AnyTenantApp["resolve"];
 }
-
-/** Fails a listener's start on an application that cannot record an answer for a worker (a core before 0.1.4). */
-export function assertQueuesAnswers(app: Partial<TelegramApp>): void {
-  if (typeof app.enqueueResume !== "function")
-    throw new TypeError(
-      "@agboss/telegram: the application has no enqueueResume, so it cannot take answers; use @agboss/core 0.1.4 or newer",
-    );
-}

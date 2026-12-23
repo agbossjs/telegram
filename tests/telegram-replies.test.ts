@@ -40,10 +40,10 @@ describe("a threaded reply answers the pause whose card it replies to", () => {
     expect(world.board.seen).toStrictEqual([]);
   });
 
-  it("a person the target refuses is 403 and nothing is recorded", async () => {
+  it("a person the target refuses is acknowledged and nothing is recorded", async () => {
     const { world, send } = setup();
     world.board.refuse("2002");
-    expect(await send(reply({ updateId: 1, fromId: 2002, text: "yes", replyTo: 101 }))).toBe(403);
+    expect(await send(reply({ updateId: 1, fromId: 2002, text: "yes", replyTo: 101 }))).toBe(200);
     expect(world.board.answered).toStrictEqual([]);
   });
 

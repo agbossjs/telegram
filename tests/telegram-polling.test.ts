@@ -84,9 +84,9 @@ describe("getUpdates polling, NAT-free", () => {
     await vi.waitFor(() => {
       expect(world.telegram.callsOf("answerCallbackQuery")).toHaveLength(2);
     });
-    expect(world.board.seen).toHaveLength(1);
+    expect(world.board.answered).toHaveLength(1);
     expect(world.telegram.callsOf("answerCallbackQuery")[1]?.params.text).toBe(
-      "This request is already answered or closed.",
+      "This request is already answered.",
     );
     await second.handle.stop();
   });

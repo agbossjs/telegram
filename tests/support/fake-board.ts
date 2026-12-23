@@ -1,4 +1,4 @@
-import { PauseError, PauseKind, PauseStatus } from "@agboss/core";
+import { PauseClosedReason, PauseError, PauseKind, PauseStatus } from "@agboss/core";
 import type { ResumeOptions, ResumeRequest } from "@agboss/core";
 import type { ChannelPause, ChannelPauseQuery } from "@agboss/core/channel-transport";
 
@@ -73,7 +73,10 @@ export class FakeBoard {
     }
     const found = [...this.#open.values()].filter(
       (one) =>
-        (query.pauseId === undefined || one.pauseId === query.pauseId) &&
+        (query.pauseId === undefined
+          ? (one.status ?? PauseStatus.Pending) === PauseStatus.Pending
+          : one.pauseId === query.pauseId) &&
+        (query.channel === undefined || channelOf(one) === query.channel) &&
         (query.externalRef === undefined || one.externalRef === query.externalRef),
     );
     return Promise.resolve({ items: found.map(listed) });
@@ -88,30 +91,43 @@ export class FakeBoard {
     }
     const refusal = this.#refusalOf(request, options);
     if (refusal !== undefined) throw refusal;
-    this.#open.delete(request.pauseId);
+    const pause = this.#open.get(request.pauseId);
+    if (pause !== undefined) this.open({ ...pause, status: PauseStatus.Resolved });
     this.answered.push({ request, options });
     return {};
   }
 
   /** Why the core would refuse this answer; `undefined` when it records it. */
   #refusalOf(request: ResumeRequest, options?: ResumeOptions): Error | undefined {
-    const actor: unknown = options === undefined ? undefined : Reflect.get(options, "actor");
-    const id: unknown =
-      typeof actor === "object" && actor !== null ? Reflect.get(actor, "id") : undefined;
-    if (this.#open.get(request.pauseId)?.tenantId !== options?.tenantId)
+    const id = actorIdOf(options);
+    const pause = this.#open.get(request.pauseId);
+    if (pause === undefined || pause.tenantId !== options?.tenantId)
       return new PauseError.UnknownPause({ message: "no such pause" });
+    if ((pause.status ?? PauseStatus.Pending) !== PauseStatus.Pending)
+      return new PauseError.Closed({
+        pauseId: pause.pauseId,
+        tenantId: pause.tenantId,
+        reason: PauseClosedReason.Answered,
+      });
     if (typeof id !== "string" || this.#refused.has(id))
       return new PauseError.PermissionDenied({ message: "refused" });
     return undefined;
   }
 }
 
+const actorIdOf = (options: ResumeOptions | undefined): unknown => {
+  const actor: unknown = options === undefined ? undefined : Reflect.get(options, "actor");
+  return typeof actor === "object" && actor !== null ? Reflect.get(actor, "id") : undefined;
+};
+
+const channelOf = (pause: BoardPause): string => pause.channel ?? "refund-telegram";
+
 const listed = (pause: BoardPause): ChannelPause => ({
   pauseId: pause.pauseId,
   tenantId: pause.tenantId,
   kind: PauseKind.Approval,
   target: "refund-tool-approval",
-  channel: pause.channel ?? "refund-telegram",
+  channel: channelOf(pause),
   status: pause.status ?? PauseStatus.Pending,
   askedAt: new Date("2026-01-05T09:00:00.000Z"),
   ...(pause.externalRef === undefined ? {} : { externalRef: pause.externalRef }),

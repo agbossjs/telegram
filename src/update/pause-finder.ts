@@ -25,15 +25,15 @@ export class PauseFinder {
     private readonly scope: PauseScope,
   ) {}
 
-  /** The pause a button names, open or closed, whoever it belongs to: `isCardOf` tells whether the click may answer it. */
+  /** The pause a button names, open or closed: `isCardOf` tells whether the click may answer it. */
   async named(pauseId: string): Promise<ChannelPause | undefined> {
-    const { items } = await findChannelPauses(this.app, { pauseId });
+    const { items } = await findChannelPauses(this.app, { pauseId, ...this.#channel() });
     return items.find((one) => one.pauseId === pauseId);
   }
 
   /** Every open pause of this bot's whose card is `externalRef`: a reply answers it only when it is one. */
   async cardsAt(externalRef: string): Promise<readonly ChannelPause[]> {
-    const { items } = await findChannelPauses(this.app, { externalRef });
+    const { items } = await findChannelPauses(this.app, { externalRef, ...this.#channel() });
     return items.filter(
       (one) =>
         one.status === PauseStatus.Pending &&
@@ -49,6 +49,11 @@ export class PauseFinder {
     return this.#isInScope(pause) && pause.externalRef === ref;
   }
 
+  #channel(): { readonly channel?: string } {
+    return this.scope.channel === undefined ? {} : { channel: this.scope.channel };
+  }
+
+  /** A lookup is not trusted to have filtered. */
   #isInScope(pause: ChannelPause): boolean {
     const { tenantId, channel } = this.scope;
     return (

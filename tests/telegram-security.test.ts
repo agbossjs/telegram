@@ -203,10 +203,10 @@ describe("a button is bound to the pause it answers", () => {
     expect(world.board.seen).toHaveLength(1);
   });
 
-  it("a person the target refuses gets 403, a toast that says so, and nothing is recorded", async () => {
+  it("a person the target refuses gets a toast that says so, and nothing is recorded", async () => {
     const { world, listener } = setup();
     world.board.refuse("2002");
-    expect(await send(listener, approve(1, PAUSE_A, 2002), SECRET)).toBe(403);
+    expect(await send(listener, approve(1, PAUSE_A, 2002), SECRET)).toBe(200);
     expect(world.board.answered).toStrictEqual([]);
     expect(world.telegram.callsOf("answerCallbackQuery")[0]?.params.text).toBe(
       "You may not answer this request.",
@@ -226,9 +226,9 @@ describe("a duplicate answer is idempotent", () => {
     const { world, listener } = setup();
     await send(listener, approve(1, PAUSE_A, 1001), SECRET);
     await send(listener, approve(2, PAUSE_A, 1002), SECRET);
-    expect(world.board.seen).toHaveLength(1);
+    expect(world.board.answered).toHaveLength(1);
     expect(world.telegram.callsOf("answerCallbackQuery")[1]?.params.text).toBe(
-      "This request is already answered or closed.",
+      "This request is already answered.",
     );
   });
 
@@ -239,7 +239,7 @@ describe("a duplicate answer is idempotent", () => {
     expect(one.logger.errors.map((entry) => entry.code)).toStrictEqual(["telegram.webhook-failed"]);
     expect(await send(listener, approve(1, PAUSE_A), SECRET)).toBe(200);
     expect(world.board.seen).toHaveLength(2);
-    expect((await world.board.findPauses({ pauseId: PAUSE_A })).items).toStrictEqual([]);
+    expect(world.board.answered).toHaveLength(1);
   });
 });
 

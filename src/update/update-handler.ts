@@ -1,4 +1,4 @@
-import { PauseStatus, type ResumeRequest, type W3CTraceContext } from "@agboss/core";
+import type { ResumeRequest, W3CTraceContext } from "@agboss/core";
 import type { ChannelPause } from "@agboss/core/channel-transport";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramChoice } from "../channel/telegram-channel-options.js";
@@ -6,7 +6,7 @@ import { CallbackAction, decodeCallback } from "../codec/callback-data.js";
 import type { CallbackData } from "../codec/callback-data.js";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { TelegramLog } from "../support/telegram-log.js";
-import { CLOSED, refusalOf, type AnswerRefusal } from "./answer-refusal.js";
+import { GONE, refusalOf, type AnswerRefusal } from "./answer-refusal.js";
 import { BoundedMap } from "./bounded-map.js";
 import { PauseFinder, type PauseScope } from "./pause-finder.js";
 import { PersonTeller } from "./person-teller.js";
@@ -22,6 +22,9 @@ export interface UpdateHandlerOptions extends PauseScope {
 
 const SEEN_LIMIT = 10_000;
 const NOT_VALID = "This button is not valid.";
+/** An anonymous administrator, or a channel's own post: Telegram names a stand-in, and nobody can be held to that. */
+const NOBODY =
+  "Your reply was sent on behalf of a chat, so I cannot tell who you are, and it was not recorded. Please use the buttons, or reply as yourself.";
 const AMBIGUOUS =
   "More than one open request has this card, so your reply was not recorded. Please use its buttons.";
 
@@ -103,9 +106,7 @@ export class TelegramUpdateHandler {
       return UpdateStatus.Ignored;
     }
     const refusal =
-      pause?.status !== PauseStatus.Pending
-        ? CLOSED
-        : await this.#record(pause, { decision }, click.fromId, trace);
+      pause === undefined ? GONE : await this.#record(pause, { decision }, click.fromId, trace);
     this.#person.click(click, refusal?.text ?? "Recorded.");
     return refusal?.status ?? UpdateStatus.Applied;
   }
@@ -137,6 +138,10 @@ export class TelegramUpdateHandler {
     const ref = `${String(message.chatId)}:${String(message.replyToMessageId)}`;
     const [pause, ...others] = await this.#pauses.cardsAt(ref);
     if (pause === undefined) return UpdateStatus.Ignored;
+    if (message.isOnBehalfOfChat) {
+      this.#person.reply(message, NOBODY);
+      return UpdateStatus.Refused;
+    }
     if (others.length > 0) {
       this.#person.reply(message, AMBIGUOUS);
       return UpdateStatus.Ignored;

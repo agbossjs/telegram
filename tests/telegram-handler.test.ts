@@ -81,10 +81,7 @@ describe("what a click is checked against, in order", () => {
     await send(approve(1, PAUSE_A));
     expect(world.board.listings[0]).toStrictEqual({ pauseId: PAUSE_A });
     await send(approve(2, PAUSE_A));
-    expect(toasts(world)).toStrictEqual([
-      "Recorded.",
-      "This request is already answered or closed.",
-    ]);
+    expect(toasts(world)).toStrictEqual(["Recorded.", "This request is already answered."]);
   });
 
   it("a card whose pause is closed records nothing, by its button or by a reply, and the tap is told so", async () => {
@@ -97,13 +94,14 @@ describe("what a click is checked against, in order", () => {
     });
     expect(await send(approve(1, PAUSE_A))).toBe(200);
     expect(await send(reply({ updateId: 2, fromId: 1, text: "yes", replyTo: 101 }))).toBe(200);
-    expect(world.board.seen).toStrictEqual([]);
-    expect(toasts(world)).toStrictEqual(["This request is already answered or closed."]);
+    expect(world.board.answered).toStrictEqual([]);
+    expect(toasts(world)).toStrictEqual(["This request is already answered."]);
   });
 
   it.each([
     [
       "PauseError.Closed",
+      "This request is already answered.",
       () =>
         new PauseError.Closed({
           pauseId: PAUSE_A,
@@ -111,19 +109,22 @@ describe("what a click is checked against, in order", () => {
           reason: PauseClosedReason.Answered,
         }),
     ],
-    ["PauseError.NotPaused", () => new PauseError.NotPaused({ message: "x" })],
-    ["PauseError.UnknownPause", () => new PauseError.UnknownPause({ message: "x" })],
-  ])("%s settles the click", async (_name, make) => {
+    [
+      "PauseError.UnknownPause",
+      "This request is closed.",
+      () => new PauseError.UnknownPause({ message: "x" }),
+    ],
+  ])("%s settles the click", async (_name, text, make) => {
     const { world, send } = setup();
     world.board.fail(make());
     expect(await send(approve(1, PAUSE_A))).toBe(200);
-    expect(toasts(world)).toStrictEqual(["This request is already answered or closed."]);
+    expect(toasts(world)).toStrictEqual([text]);
   });
 
-  it("a wrong respondent is refused: 403 and its own words", async () => {
+  it("a wrong respondent is refused in its own words", async () => {
     const { world, send } = setup();
     world.board.fail(new PauseError.WrongRespondent({ message: "x" }));
-    expect(await send(approve(1, PAUSE_A))).toBe(403);
+    expect(await send(approve(1, PAUSE_A))).toBe(200);
     expect(toasts(world)).toStrictEqual(["You may not answer this request."]);
   });
 });

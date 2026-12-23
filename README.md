@@ -96,11 +96,11 @@ export const options = new TelegramChannelOptions({ chatId: "@refund_desk", choi
 
 ## How do answers come back from Telegram?
 
-`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card is passed on as `app.enqueueResume({ pauseId, reply })` and read by the pause's `@ChannelInterpreter`. The pause's own `permitAnswer` still decides who may answer.
+`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card is passed on as `app.enqueueResume({ pauseId, reply })` and read by the pause's `@ChannelInterpreter`. When the pause names assignees, only one of them may answer it (the core compares Telegram's numeric user id, as text), unless the target's `permitAnswer` decides otherwise. A reply sent on behalf of a chat (an anonymous administrator) names no person, so it is never recorded.
 
 Give the webhook or the poller the application that `createApp` returned, not an object that wraps it. A pause is found by its card's exact reference with the core's `findChannelPauses`, which works on the instance; `app.listPauses` masks that reference by the application's PII policies, and a group's id reads like a phone number.
 
-An answer is recorded with `app.enqueueResume`, and Telegram is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so no answer waits for one and an `Ingress` instance can take answers. Both functions throw at the start when the application has no `enqueueResume` (`@agboss/core` before 0.1.4); there is no fallback to `app.resume`. Keep at least one instance that runs work, or recorded answers wait for it.
+An answer is recorded with `app.enqueueResume`, and Telegram is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so no answer waits for one and an `Ingress` instance can take answers. Both functions throw at the start on an instance whose recorded answers nobody would continue (the core's `assertTakesChannelAnswers`); there is no fallback to `app.resume`. Keep at least one instance that runs work, or recorded answers wait for it.
 
 ### How do I run the signed webhook?
 
@@ -122,7 +122,7 @@ export async function serveWebhook(app: TelegramApp, secretToken: string) {
 }
 ```
 
-The listener answers `405` to anything but POST, `413` to a body over `maxBodyBytes` (256 KiB by default), `400` to a body that is not JSON, `403` when the person may not answer (the redelivery of it is a duplicate, `200`), `500` when the answer could not be recorded (Telegram then delivers the update again), and `200` otherwise. A `200` means that the answer is recorded or never can be: a pause already closed, a reply that cannot be read and an answer the pause does not take are acknowledged, and the person is told. A redelivery that arrives while the first is handled ends as the first does.
+The listener answers `405` to anything but POST, `413` to a body over `maxBodyBytes` (256 KiB by default), `400` to a body that is not JSON, `500` when the answer could not be recorded (Telegram then delivers the update again), and `200` otherwise. A `200` means that the answer is recorded or never can be: a pause already closed or on hold, a person who may not answer, a reply that cannot be read and an answer the pause does not take are acknowledged, and the person is told. A redelivery that arrives while the first is handled ends as the first does.
 
 ### How do I poll with getUpdates instead?
 
@@ -162,7 +162,7 @@ A `traceparent` (and `tracestate`) header on a webhook request is handed to `app
 Only a person Telegram has identified, through a button or a reply that belongs to the card. The button carries `agb:<action>:<22-character pause id>` (28 bytes of Telegram's 64) and nothing else; the tenant is read from the pause itself, so a button cannot answer another tenant's pause. The actor is `PauseActor { id: String(from.id) }`, and the tap must come from the card the pause was posted as.
 
 - **Wrong card:** a tap whose chat and message are not the pause's `externalRef` is refused as "This button is not valid."
-- **Refused person:** the pause's `permitAnswer` or respondent rule says no; the answer is `403` on the webhook, a toast, and nothing is recorded.
+- **Refused person:** the pause is assigned to somebody else, or its `permitAnswer` or respondent rule says no; the person is told, Telegram is acknowledged, and nothing is recorded.
 - **Several bots:** give each listener or poller its `channel`, the name of the `@Channel` whose cards that bot posts. Then only pauses asked through it are answered. Telegram counts the messages of a private chat per bot, so the cards of two bots can have the same chat and message number.
 - **More than one match:** a reply that fits more than one open pause answers none, and the person is told to use the buttons.
 - **Limits you can set:** `allowedChatIds` counts only taps and replies from those chats; `tenantId` answers only pauses of that tenant.

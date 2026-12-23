@@ -1,6 +1,14 @@
-import { PauseClosedReason, PauseError, ValidationError } from "@agboss/core";
+import {
+  ConfigError,
+  ExecutionError,
+  PauseClosedReason,
+  PauseError,
+  ValidationError,
+} from "@agboss/core";
+import { FakeTransportApp } from "@agboss/core/testing/contracts";
 import { describe, expect, it } from "vitest";
 import { startTelegramPolling } from "../src/polling/start-telegram-polling.js";
+import type { TelegramApp } from "../src/support/telegram-app.js";
 import {
   telegramWebhookListener,
   type TelegramWebhookOptions,
@@ -69,7 +77,7 @@ describe("two bots of one application, two tenants, one card reference", () => {
     const payout = listen(world, { channel: "payout-telegram" });
     expect(await payout.send(approve(1, PAUSE_A))).toBe(200);
     expect(world.board.seen).toStrictEqual([]);
-    expect(toasts(world)).toStrictEqual(["This button is not valid."]);
+    expect(toasts(world)).toStrictEqual(["This button is not valid any more."]);
     await payout.send(approve(2, PAUSE_B));
     expect(world.board.seen).toMatchObject([
       { request: { pauseId: PAUSE_B }, options: { tenantId: "tenant-2" } },
@@ -98,31 +106,64 @@ describe("two bots of one application, two tenants, one card reference", () => {
   });
 });
 
-describe("a listener starts only on an application that can queue an answer", () => {
+describe("a listener starts only on an application whose recorded answers somebody continues", () => {
   it.each([
-    ["the webhook", (app: never) => telegramWebhookListener(app, { secretToken: SECRET })],
-    ["the poller", (app: never) => startTelegramPolling(app)],
-  ])("%s refuses one without enqueueResume, and never falls back to resume", (_name, start) => {
-    const app = {
-      ...new World().instance().app,
-      enqueueResume: undefined,
-      resume: () => undefined,
+    ["the webhook", (app: TelegramApp) => telegramWebhookListener(app, { secretToken: SECRET })],
+    ["the poller", (app: TelegramApp) => startTelegramPolling(app)],
+  ])("%s refuses any other, and a wrapper of an application", (_name, start) => {
+    const idle = new FakeTransportApp(undefined, { unansweredWhy: "no worker shares its stores" });
+    expect(() => start(idle)).toThrow(ConfigError.Option);
+    const wrapper = {
+      resolve: idle.resolve.bind(idle),
+      enqueueResume: idle.enqueueResume.bind(idle),
     };
-    expect(() => start(app as never)).toThrow(
-      "@agboss/telegram: the application has no enqueueResume, so it cannot take answers; use @agboss/core 0.1.4 or newer",
-    );
+    expect(() => start(wrapper)).toThrow("not an application instance");
   });
 });
 
-const CLOSED = "This request is already answered or closed.";
+describe("only a person answers", () => {
+  const sentBy = (from: object, extra: object = {}) => {
+    const { update_id, message } = say();
+    return { update_id, message: { ...message, from, ...extra } };
+  };
+
+  it("a reply of an anonymous administrator names a stand-in: nothing is recorded, and it is told so", async () => {
+    const world = worldOf(REFUND);
+    const stand = sentBy({ id: 1087968824, is_bot: true }, { sender_chat: { id: 100 } });
+    expect(await listen(world).send(stand)).toBe(200);
+    expect(world.board.seen).toStrictEqual([]);
+    expect(messages(world)).toStrictEqual([
+      "Your reply was sent on behalf of a chat, so I cannot tell who you are, and it was not recorded. Please use the buttons, or reply as yourself.",
+    ]);
+  });
+
+  it("another bot's reply answers nothing and is told nothing", async () => {
+    const world = worldOf(REFUND);
+    expect(await listen(world).send(sentBy({ id: 7, is_bot: true }))).toBe(200);
+    expect(world.board.seen).toStrictEqual([]);
+    expect(world.telegram.calls).toStrictEqual([]);
+  });
+});
+
+const ANSWERED = "This request is already answered.";
+const CLOSED = "This request is closed.";
+const UNREAD = "I could not read that as an answer.";
 const UNFIT = "This request does not take that answer.";
-const reason = PauseClosedReason.Answered;
+const closed = { pauseId: PAUSE_A, tenantId: "tenant-1" };
 
 describe("a refusal that no redelivery can mend is acknowledged, and the person is told why", () => {
   it.each([
-    ["Closed", new PauseError.Closed({ pauseId: PAUSE_A, tenantId: "tenant-1", reason }), CLOSED],
+    [
+      "Closed, for it was answered",
+      new PauseError.Closed({ ...closed, reason: PauseClosedReason.Answered }),
+      ANSWERED,
+    ],
+    [
+      "Closed, for it expired",
+      new PauseError.Closed({ ...closed, reason: PauseClosedReason.Expired }),
+      CLOSED,
+    ],
     ["UnknownPause", new PauseError.UnknownPause({ message: "x" }), CLOSED],
-    ["NotPaused", new PauseError.NotPaused({ message: "x" }), CLOSED],
     [
       "UninterpretableReply",
       new PauseError.UninterpretableReply({ message: "x" }),
@@ -139,9 +180,19 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
     [
       "ChannelInterpreterMissing",
       new PauseError.ChannelInterpreterMissing({ message: "x" }),
-      UNFIT,
+      UNREAD,
     ],
     ["DtoInvalid", new ValidationError.DtoInvalid({ message: "x", dto: "D", issues: [] }), UNFIT],
+    [
+      "PermissionDenied",
+      new PauseError.PermissionDenied({ message: "x" }),
+      "You may not answer this request.",
+    ],
+    [
+      "Held",
+      new ExecutionError.Held({ message: "x" }),
+      "This request is on hold. Please answer again later.",
+    ],
   ])("%s: 200, once, for a reply and for a click", async (_name, error, text) => {
     const world = worldOf(REFUND);
     const { send } = listen(world);
@@ -156,7 +207,7 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
     const world = worldOf(REFUND);
     world.board.refuse("1001");
     const { send } = listen(world);
-    expect([await send(say()), await send(say())]).toStrictEqual([403, 200]);
+    expect([await send(say()), await send(say())]).toStrictEqual([200, 200]);
     expect(messages(world)).toStrictEqual(["You may not answer this request."]);
   });
 });

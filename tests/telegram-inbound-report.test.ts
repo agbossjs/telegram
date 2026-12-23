@@ -86,7 +86,7 @@ describe("the inbound metric (#1612) of the webhook: one report per delivery", (
     world.board.refuse("2002");
     const { post, send } = listen();
     expect(await post("{}", { [SECRET_HEADER]: "wrong" })).toBe(401);
-    expect(await send(approve(1, PAUSE_A, 2002))).toBe(403);
+    expect(await send(approve(1, PAUSE_A, 2002))).toBe(200);
     expect(outcomes()).toStrictEqual(["unauthorized", "unauthorized"]);
   });
 

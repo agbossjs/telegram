@@ -6,8 +6,6 @@ import {
   TransportUser,
 } from "@agboss/core/testing/contracts";
 import type { ChannelTransportHarness, TransportAnswer } from "@agboss/core/testing/contracts";
-import type { ResumeOptions, ResumeRequest } from "@agboss/core";
-import type { ChannelPauseQuery } from "@agboss/core/channel-transport";
 import { testSecret } from "@agboss/core/testing";
 import { TelegramChannel } from "../src/channel/telegram-channel.js";
 import { TelegramChannelOptions } from "../src/channel/telegram-channel-options.js";
@@ -15,7 +13,7 @@ import { TelegramNoticeMemory } from "../src/channel/telegram-notice-memory.js";
 import { parseRef } from "../src/client/bot-methods.js";
 import { startTelegramPolling } from "../src/polling/start-telegram-polling.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
-import { channelPauses } from "./support/channel-pauses.setup.js";
+import type { TelegramApp } from "../src/support/telegram-app.js";
 import { FakeRateLimits } from "./support/fake-leases.js";
 import { FakeTelegram } from "./support/fake-telegram.js";
 import { instanceOf } from "./support/stack.js";
@@ -40,17 +38,16 @@ channelTransportContract({
   harness: async ({ app, clock }) => {
     const telegram = new FakeTelegram();
     const limits = new FakeRateLimits(clock);
-    // the contract's fake application records an answer in `resume` only (agbossjs/agboss#1520); the transport queues it
+    // the core finds a pause by the application instance, so the fake one itself is given; the bot's client is added to it
     const board = {
-      findPauses: ({ pauseId, externalRef }: ChannelPauseQuery) =>
-        app.listPauses({ allTenants: true, pauseId, externalRef }).then(channelPauses),
-      enqueueResume: (request: ResumeRequest, options?: ResumeOptions) =>
-        app.resume(request, options),
+      findPauses: () => Promise.reject(new Error("not asked")),
+      enqueueResume: () => Promise.reject(new Error("not asked")),
     };
     const one = instanceOf({ board, telegram, clock, limits });
+    const transport: TelegramApp = Object.assign(app, { resolve: one.app.resolve });
     const options = new TelegramChannelOptions({ chatId: String(CHAT) });
     const channel = new TelegramChannel(one.client, new TelegramNoticeMemory(), options);
-    const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
+    const listener = telegramWebhookListener(transport, { secretToken: SECRET });
     // the card the contract's pause is answered on, and the one a later send replaces
     const cards = new Map<string, number>();
     for (const pauseId of [REPLACED, TRANSPORT_PAUSE]) {
@@ -95,7 +92,7 @@ channelTransportContract({
         }),
       natFree: async (answer) => {
         telegram.enqueue(updateOf(answer));
-        const handle = startTelegramPolling(one.app);
+        const handle = startTelegramPolling(transport);
         polling.push(handle);
         await vi.waitFor(() => {
           expect(telegram.callsOf("answerCallbackQuery")).toHaveLength(1);

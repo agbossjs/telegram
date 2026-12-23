@@ -1,14 +1,14 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { Clock, Logger, type ChannelInboundOutcome } from "@agboss/core";
+import { assertTakesChannelAnswers } from "@agboss/core/channel-transport";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
 import { InFlight } from "../support/in-flight.js";
-import { assertQueuesAnswers, type TelegramApp } from "../support/telegram-app.js";
+import type { TelegramApp } from "../support/telegram-app.js";
 import { TelegramLog } from "../support/telegram-log.js";
 import { inboundOutcomeOf, measureInbound, type InboundSource } from "../update/inbound-report.js";
 import { parseUpdate } from "../update/telegram-update.js";
 import { TelegramUpdateHandler } from "../update/update-handler.js";
 import type { UpdateHandlerOptions } from "../update/update-handler.js";
-import { UpdateStatus } from "../update/update-status.js";
 import { readBody } from "./read-body.js";
 import { SECRET_TOKEN_HEADER, SecretToken } from "./secret-token.js";
 import { traceContextOf } from "./trace-context.js";
@@ -37,28 +37,19 @@ export interface TelegramWebhookListener {
   readonly settled: () => Promise<void>;
 }
 
-const STATUS: Readonly<Record<UpdateStatus, number>> = {
-  [UpdateStatus.Applied]: 200,
-  [UpdateStatus.Settled]: 200,
-  [UpdateStatus.Duplicate]: 200,
-  [UpdateStatus.Ignored]: 200,
-  // the core's transport contract asks for a 4xx here; the redelivery it causes is a duplicate, answered 200
-  [UpdateStatus.Refused]: 403,
-};
-
 /**
  * `telegramWebhookListener(app, { secretToken })` — Telegram's signed webhook: a request without the exact secret in
  * `X-Telegram-Bot-Api-Secret-Token` is `401` and nothing is read or run. The client, the logger and the clock come from
  * `app.resolve`. A `200` means that the answer is recorded (`app.enqueueResume`) or never can be; a redelivered update
- * (the same `update_id`) runs once and ends as its first delivery does. Throws when the application cannot record an
- * answer for a worker.
+ * (the same `update_id`) runs once and ends as its first delivery does. Throws when nobody would
+ * continue an answer recorded on this instance.
  * Every delivery is told to the inbound metric once (#1612); a request that is no POST is none.
  */
 export function telegramWebhookListener(
   app: TelegramApp,
   options: TelegramWebhookOptions,
 ): TelegramWebhookListener {
-  assertQueuesAnswers(app);
+  assertTakesChannelAnswers(app);
   const secret = new SecretToken(options.secretToken);
   const clock = app.resolve(Clock);
   const log = new TelegramLog(app.resolve(Logger), clock);
@@ -78,7 +69,7 @@ export function telegramWebhookListener(
     if (update === undefined) return { status: 200, outcome: "ignored" };
     try {
       const became = await updates.handle(update, traceContextOf(request.headers));
-      return { status: STATUS[became], outcome: inboundOutcomeOf(became) };
+      return { status: 200, outcome: inboundOutcomeOf(became) };
     } catch {
       log.error(
         "telegram.webhook-failed",
