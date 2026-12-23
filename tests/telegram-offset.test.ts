@@ -172,7 +172,7 @@ describe("the leader", () => {
     expect(polls(world).length).toBeGreaterThanOrEqual(2);
   });
 
-  it("says in these words that the slot could not be read, and that an update was set aside", async () => {
+  it("says in these words that the slot could not be read, and that an update is held", async () => {
     const world = new World();
     world.limits.setDown(true);
     const { one } = start(world);
@@ -186,16 +186,15 @@ describe("the leader", () => {
 
     const other = new World();
     open(other, PAUSE_A);
-    other.board.fail(new Error("down"), 3);
+    other.board.fail(new Error("down"));
     other.telegram.enqueue(approve(1, PAUSE_A));
     const { one: second } = start(other);
-    for (let i = 0; i < 20 && second.logger.errors.length === 0; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-      await other.clock.advance(seconds(1));
-    }
-    expect(second.logger.errors[0]).toMatchObject({
-      code: "telegram.update-dropped",
-      message: "an update failed every attempt and was set aside",
+    await vi.waitFor(() => {
+      expect(second.logger.entries).toHaveLength(1);
+    });
+    expect(second.logger.entries[0]).toMatchObject({
+      code: "telegram.update-held",
+      message: "an update could not be handled; it stays unconfirmed and is tried again",
     });
   });
 
@@ -213,7 +212,7 @@ describe("the leader", () => {
     const stopping = handle.stop();
     release();
     await stopping;
-    expect(world.board.seen).toHaveLength(1);
+    expect(world.board.seen).toHaveLength(1); // the second is left for the next leader
     expect(world.telegram.confirmedOffset).toBe(0); // nothing was handled, so nothing is confirmed
   });
 });

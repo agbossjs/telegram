@@ -3,7 +3,7 @@ import { Socket } from "node:net";
 import { PauseClosedReason, PauseError } from "@agboss/core";
 import { describe, expect, it, vi } from "vitest";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
-import { InFlight } from "../src/webhook/in-flight.js";
+import { InFlight } from "../src/support/in-flight.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import { approve, click, reply } from "./support/updates.js";
 import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
@@ -174,10 +174,11 @@ describe("what a reply is checked against", () => {
   });
 
   it("an unreadable reply is told so in the thread, in these words; a failure to tell is logged by code", async () => {
-    const { world, one, send } = setup();
+    const { world, one, listener, send } = setup();
     world.board.fail(new PauseError.UninterpretableReply({ message: "x" }));
     world.telegram.failOnce("sendMessage", 403, "bot was blocked");
     expect(await send(say(1))).toBe(200);
+    await listener.settled();
     expect(world.telegram.sent[0]?.params.text).toBe("I could not read that as an answer.");
     expect(one.logger.entries.map((e) => `${e.code}|${e.message}`)).toStrictEqual([
       "telegram.send-failed|sendMessage failed: 403",
@@ -274,7 +275,7 @@ describe("the HTTP side", () => {
         resolve({});
       };
     });
-    const slow = { ...one.app, resume: () => held };
+    const slow = { ...one.app, enqueueResume: () => held };
     const listener = telegramWebhookListener(slow, { secretToken: SECRET });
     const req = new IncomingMessage(new Socket());
     req.method = "POST";

@@ -69,7 +69,7 @@ A card goes to the first assignee of the pause that is a chat (a number such as 
 
 ### How do I add buttons besides Approve and Reject?
 
-Give `TelegramChannelOptions` a `choices` list. Each choice has a `key` (1 to 35 of `A-Za-z0-9_-`, unique), a `label` and the `decision` that `app.resume` answers the pause with. Each choice is one more row under Approve and Reject. The same list must also be passed as `choices` to `telegramWebhookListener` or `startTelegramPolling`; a tap on a choice those do not know is answered "This button is not valid." and ignored.
+Give `TelegramChannelOptions` a `choices` list. Each choice has a `key` (1 to 35 of `A-Za-z0-9_-`, unique), a `label` and the `decision` that `app.enqueueResume` answers the pause with. Each choice is one more row under Approve and Reject. The same list must also be passed as `choices` to `telegramWebhookListener` or `startTelegramPolling`; a tap on a choice those do not know is answered "This button is not valid." and ignored.
 
 ```ts
 import { TelegramChannelOptions } from "@agboss/telegram";
@@ -80,7 +80,9 @@ export const options = new TelegramChannelOptions({ chatId: "@refund_desk", choi
 
 ## How do answers come back from Telegram?
 
-`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card in a thread is passed to the pause's `@ChannelInterpreter` as `app.resume({ pauseId, reply })`. The pause's own `permitAnswer` still decides who may answer.
+`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card is passed on as `app.enqueueResume({ pauseId, reply })` and read by the pause's `@ChannelInterpreter`. The pause's own `permitAnswer` still decides who may answer.
+
+An answer is recorded with `app.enqueueResume`, and Telegram is acknowledged as soon as it is durable: an instance that runs work (`ExecutionRole.All` or `Worker`) continues the run, so no answer waits for one and an `Ingress` instance can take answers. Both functions throw at the start when the application has no `enqueueResume` (`@agboss/core` before 0.1.4); there is no fallback to `app.resume`. Keep at least one instance that runs work, or recorded answers wait for it.
 
 ### How do I run the signed webhook?
 
@@ -97,12 +99,12 @@ export async function serveWebhook(app: TelegramApp, secretToken: string) {
   const server = createServer(listener.handler).listen(8080);
   return async () => {
     server.close();
-    await listener.settled(); // the requests in flight, before closing the application
+    await listener.settled(); // the requests in flight and the words to the people, before closing the application
   };
 }
 ```
 
-The listener answers `405` to anything but POST, `413` to a body over `maxBodyBytes` (256 KiB by default), `400` to a body that is not JSON, `403` when the person may not answer, `500` when handling failed (Telegram then delivers the update again), and `200` otherwise.
+The listener answers `405` to anything but POST, `413` to a body over `maxBodyBytes` (256 KiB by default), `400` to a body that is not JSON, `403` when the person may not answer (the redelivery of it is a duplicate, `200`), `500` when the answer could not be recorded (Telegram then delivers the update again), and `200` otherwise. A `200` means that the answer is recorded or never can be: a pause already closed, a reply that cannot be read and an answer the pause does not take are acknowledged, and the person is told. A redelivery that arrives while the first is handled ends as the first does.
 
 ### How do I poll with getUpdates instead?
 
@@ -121,7 +123,21 @@ export function poll(app: TelegramApp) {
 
 ### How are duplicates and restarts handled?
 
-`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is answered `Settled` without a call, and a pause that is already closed answers "This request is already answered or closed." An update that fails three attempts is logged and set aside.
+`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already closed answers "This request is already answered or closed."
+
+An update whose answer could not be recorded (the store is down) is never confirmed. The poller asks for it again after 1, 2, 4, 8, 16 and then every 30 seconds, logs `telegram.update-held` each time, and tells a person who tapped a button "Not recorded yet. It will be tried again." The updates after it are handled meanwhile. Telegram itself keeps an unconfirmed update for 24 hours.
+
+### Which metrics and traces are reported?
+
+The webhook and the poller tell the application's meter of each delivery once, through the core's `reportChannelInbound`: the channel (the `channel` option, default `telegram`; give it the `@Channel` name, because the core reports a name the application does not declare as `unknown`), the transport (`webhook` or `bot-poll`), the outcome and the seconds it took. No text, id or person is reported, and an application without a `meterProvider` records nothing.
+
+- **`accepted`:** the answer was recorded, whatever the run does later.
+- **`duplicate`:** the `update_id` was handled before in this process, or together with this delivery.
+- **`ignored`:** nothing to answer: another update, a button or a chat that is not ours, a pause that is closed or gone, an unreadable reply or body, an answer the pause does not take, a body over the limit.
+- **`unauthorized`:** the secret is not the webhook's, or the person may not answer.
+- **`failed`:** the answer could not be recorded. The poller counts an update once, when it has ended: `failed` only when the poller stopped first.
+
+A `traceparent` (and `tracestate`) header on a webhook request is handed to `app.enqueueResume` as `traceContext`, so the resume joins that trace. Telegram sends none itself; a proxy or collector in front of the webhook may. Polled updates have none.
 
 ## Who can answer a pause?
 
@@ -129,6 +145,8 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 
 - **Wrong card:** a tap whose chat and message are not the pause's `externalRef` is refused as "This button is not valid."
 - **Refused person:** the pause's `permitAnswer` or respondent rule says no; the answer is `403` on the webhook, a toast, and nothing is recorded.
+- **Several bots:** give each listener or poller its `channel`, the name of the `@Channel` whose cards that bot posts. Then only pauses asked through it are answered. Telegram counts the messages of a private chat per bot, so the cards of two bots can have the same chat and message number.
+- **More than one match:** a reply that fits more than one open pause answers none, and the person is told to use the buttons.
 - **Limits you can set:** `allowedChatIds` counts only taps and replies from those chats; `tenantId` answers only pauses of that tenant.
 - **Forged data:** `callback_data` is decoded only from the one canonical spelling the package writes; any other text is dropped.
 
@@ -146,7 +164,7 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 
 ## How is @agboss/telegram tested?
 
-`@agboss/telegram` is tested on fakes only: a fake Bot API as a `fetch`, a fake board of pauses, a fake leader slot and the core's `VirtualClock`. There is no network and no Docker. `npm test` runs 12 test files and passes the core's `channelTransportContract`, including its shared-secret header cases, its binding check and its second-pod cases.
+`@agboss/telegram` is tested on fakes only: a fake Bot API as a `fetch`, a fake board of pauses, a fake leader slot and the core's `VirtualClock`. There is no network and no Docker. `npm test` passes the core's `channelTransportContract`, including its shared-secret header cases, its binding check and its second-pod cases.
 
 ```sh
 npm ci

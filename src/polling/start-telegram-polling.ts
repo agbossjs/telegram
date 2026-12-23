@@ -1,12 +1,13 @@
 import { Clock, Logger, RateLimitRepository } from "@agboss/core";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
 import { TelegramSettings } from "../client/telegram-settings.js";
-import type { TelegramApp } from "../support/telegram-app.js";
+import { assertQueuesAnswers, type TelegramApp } from "../support/telegram-app.js";
 import { TelegramLog } from "../support/telegram-log.js";
 import { TelegramUpdateHandler } from "../update/update-handler.js";
 import type { UpdateHandlerOptions } from "../update/update-handler.js";
 import { LeaderLease } from "./leader-lease.js";
 import { TelegramPoller } from "./telegram-poller.js";
+import { UpdateBatch } from "./update-batch.js";
 
 export interface TelegramPollingOptions extends UpdateHandlerOptions {
   /** Telegram's long-poll wait, in seconds. Default 10. */
@@ -25,11 +26,13 @@ export interface TelegramPollingHandle {
  * `startTelegramPolling(app, options)` — NAT-free answers, no inbound port. Call it on the built application of every
  * instance: one holds the leader slot (`RateLimitRepository`, 15 s lease renewed every 5 s) and polls, the rest stand
  * by, so a rolling deploy never makes Telegram answer `409 Conflict`. A webhook set on the bot must be deleted first.
+ * Throws when the application cannot record an answer for a worker (`app.enqueueResume`).
  */
 export function startTelegramPolling(
   app: TelegramApp,
   options: TelegramPollingOptions = {},
 ): TelegramPollingHandle {
+  assertQueuesAnswers(app);
   const clock = app.resolve(Clock);
   const log = new TelegramLog(app.resolve(Logger), clock);
   const client = app.resolve(TelegramApiClient);
@@ -38,14 +41,20 @@ export function startTelegramPolling(
     app.resolve(RateLimitRepository),
     app.resolve(TelegramSettings).botKey,
   );
+  const source = { app, clock, channel: options.channel, transport: "bot-poll" } as const;
+  const batch = new UpdateBatch(updates, source, log);
   const poller = new TelegramPoller(
     client,
     lease,
-    updates,
+    batch,
     clock,
     log,
     options.longPollSeconds ?? 10,
   );
   poller.start();
-  return { stop: () => poller.stop() };
+  const stop = async (): Promise<void> => {
+    await poller.stop();
+    await updates.settled();
+  };
+  return { stop };
 }

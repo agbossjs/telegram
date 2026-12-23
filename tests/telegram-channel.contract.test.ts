@@ -6,12 +6,14 @@ import {
   TransportUser,
 } from "@agboss/core/testing/contracts";
 import type { ChannelTransportHarness, TransportAnswer } from "@agboss/core/testing/contracts";
+import type { ResumeOptions, ResumeRequest } from "@agboss/core";
 import { testSecret } from "@agboss/core/testing";
 import { TelegramChannel } from "../src/channel/telegram-channel.js";
 import { TelegramChannelOptions } from "../src/channel/telegram-channel-options.js";
 import { TelegramNoticeMemory } from "../src/channel/telegram-notice-memory.js";
 import { parseRef } from "../src/client/bot-methods.js";
 import { startTelegramPolling } from "../src/polling/start-telegram-polling.js";
+import type { AllTenantsQuery } from "../src/support/telegram-app.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import { FakeRateLimits } from "./support/fake-leases.js";
 import { FakeTelegram } from "./support/fake-telegram.js";
@@ -37,7 +39,13 @@ channelTransportContract({
   harness: async ({ app, clock }) => {
     const telegram = new FakeTelegram();
     const limits = new FakeRateLimits(clock);
-    const one = instanceOf({ board: app, telegram, clock, limits });
+    // the contract's fake application records an answer in `resume` only (agbossjs/agboss#1520); the transport queues it
+    const board = {
+      listPauses: (query: AllTenantsQuery) => app.listPauses(query),
+      enqueueResume: (request: ResumeRequest, options?: ResumeOptions) =>
+        app.resume(request, options),
+    };
+    const one = instanceOf({ board, telegram, clock, limits });
     const options = new TelegramChannelOptions({ chatId: String(CHAT) });
     const channel = new TelegramChannel(one.client, new TelegramNoticeMemory(), options);
     const listener = telegramWebhookListener(one.app, { secretToken: SECRET });

@@ -197,33 +197,6 @@ describe("failures do not lose or loop", () => {
     expect(world.board.listings.length).toBeGreaterThan(0);
   });
 
-  it("an update that never handles is set aside after its attempts, logged, and the next one goes on", async () => {
-    const world = new World();
-    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
-    world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-1", externalRef: "100:101" });
-    world.board.fail(new Error("down"), 3);
-    world.telegram.enqueue({ update_id: 1, callback_query: "garbage" });
-    world.telegram.enqueue(approve(2, PAUSE_A));
-    world.telegram.enqueue(approve(3, PAUSE_B));
-    const { one } = poll(world);
-    for (let i = 0; i < 40 && world.board.seen.length < 4; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-      await world.clock.advance(seconds(1));
-    }
-    await vi.waitFor(() => {
-      expect(world.board.seen.map((x) => x.request.pauseId)).toStrictEqual([
-        PAUSE_A,
-        PAUSE_A,
-        PAUSE_A,
-        PAUSE_B,
-      ]);
-    });
-    expect(one.logger.errors.map((entry) => entry.code)).toStrictEqual(["telegram.update-dropped"]);
-    await vi.waitFor(() => {
-      expect(world.telegram.confirmedOffset).toBe(4);
-    });
-  });
-
   it("a 409 or a failing getUpdates backs off and goes on; the log names the code, never the token", async () => {
     const world = new World();
     world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });

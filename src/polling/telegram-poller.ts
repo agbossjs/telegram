@@ -3,28 +3,31 @@ import { seconds } from "@agboss/core/units";
 import { codeOf } from "../support/error-code.js";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramLog } from "../support/telegram-log.js";
-import { parseUpdate } from "../update/telegram-update.js";
-import type { TelegramUpdateHandler } from "../update/update-handler.js";
 import { LeaderLease, RENEW_EVERY } from "./leader-lease.js";
+import type { UpdateBatch } from "./update-batch.js";
 
 const STANDBY = seconds(5);
-const ATTEMPTS = 3;
+/** The longest wait before a failed update is asked for again, in seconds. */
+const MAX_BACK_OFF = 30;
 const ALLOWED_UPDATES = ["callback_query", "message"];
 
 /**
  * One instance's polling loop. It polls only while it holds the lease; every update is handled before the next
  * `getUpdates` carries `offset = update_id + 1`, which is what confirms it at Telegram. The offset lives at Telegram
  * (updates unconfirmed for 24 h are served again), so a restart or a new leader neither loses nor needs to remember
- * anything — and an update served twice is harmless: the pause it answered is closed, and the handler says so.
+ * anything — and an update served twice is harmless: the pause it answered is closed, and the handler says so. An update
+ * that fails is never confirmed: it is asked for again after a growing wait, for as long as it fails.
  */
 export class TelegramPoller {
   readonly #stop = new AbortController();
   #running: Promise<void> | undefined;
+  /** How many polls in a row left an update unconfirmed. */
+  #heldPolls = 0;
 
   constructor(
     private readonly client: TelegramApiClient,
     private readonly lease: LeaderLease,
-    private readonly updates: TelegramUpdateHandler,
+    private readonly batch: UpdateBatch,
     private readonly clock: Clock,
     private readonly log: TelegramLog,
     private readonly longPollSeconds: number,
@@ -70,6 +73,7 @@ export class TelegramPoller {
       // Stryker disable next-line CallExpression: defensive — every error of a poll is caught, so the loop ends only by the signal; this ends the renewals should that ever change
       ending.abort();
       await renewing;
+      this.batch.close();
       if (slot.isHeld) await this.#confirm(offset);
       await this.lease.release();
     }
@@ -97,15 +101,11 @@ export class TelegramPoller {
       await this.clock.sleep(STANDBY, signal);
       return offset;
     }
-    let next = offset;
-    for (const raw of batch) {
-      if (signal.aborted) break;
-      const update = parseUpdate(raw);
-      if (update === undefined) continue;
-      if (!(await this.#handled(update, signal))) break;
-      next = update.updateId + 1;
-    }
-    return next;
+    const end = await this.batch.handle(batch, offset, signal);
+    this.#heldPolls = end.isHeld ? this.#heldPolls + 1 : 0;
+    if (end.isHeld)
+      await this.clock.sleep(seconds(Math.min(2 ** (this.#heldPolls - 1), MAX_BACK_OFF)), signal);
+    return end.offset;
   }
 
   async #fetch(
@@ -121,24 +121,6 @@ export class TelegramPoller {
     );
     // Stryker disable next-line ArrayDeclaration: the stand-in item is an unreadable update, skipped exactly as an empty batch is
     return Array.isArray(result) ? (result as readonly unknown[]) : [];
-  }
-
-  /** Whether the update is done with: handled, or given up on after its attempts (its button stays pressable). */
-  async #handled(
-    update: NonNullable<ReturnType<typeof parseUpdate>>,
-    signal: AbortSignal,
-  ): Promise<boolean> {
-    for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-      try {
-        await this.updates.handle(update);
-        return true;
-      } catch {
-        if (signal.aborted) return false;
-        await this.clock.sleep(seconds(attempt), signal);
-      }
-    }
-    this.log.error("telegram.update-dropped", "an update failed every attempt and was set aside");
-    return true;
   }
 
   /** On a clean stop: one call that carries the offset and takes nothing, so Telegram forgets what was handled. */
