@@ -28,7 +28,7 @@ function listen(world: World, options: Partial<TelegramWebhookOptions> = {}) {
     ...options,
   });
   const send = (update: object) =>
-    listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
+    listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
   return { listener, send };
 }
 const worldOf = (...pauses: Parameters<World["board"]["open"]>[0][]): World => {
@@ -177,7 +177,7 @@ describe("an acknowledgement means the answer is recorded", () => {
     };
     const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
     const body = JSON.stringify(approve(1, PAUSE_A));
-    expect(await listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body })).toBe(200);
+    expect(await listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body })).toBe(200);
     expect(toasts(world)).toStrictEqual([]);
     const settled = listener.settled();
     arrive();

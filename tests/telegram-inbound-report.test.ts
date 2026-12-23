@@ -41,7 +41,7 @@ function listen(options: Partial<TelegramWebhookOptions> = {}) {
   const one = world.instance();
   const listener = telegramWebhookListener(one.app, { secretToken: SECRET, ...options });
   const post = (body: string, headers: IncomingHttpHeaders = {}) =>
-    listener.handle({ headers: { [SECRET_HEADER]: SECRET, ...headers }, body });
+    listener.statusOf({ headers: { [SECRET_HEADER]: SECRET, ...headers }, body });
   const send = (update: object, headers?: IncomingHttpHeaders) =>
     post(JSON.stringify(update), headers);
   return { one, listener, post, send };
@@ -140,7 +140,7 @@ describe("the inbound metric (#1612) of the HTTP handler", () => {
       req.push(parts.body ?? "{}");
       req.push(null);
     }
-    listener.handler(req, res);
+    listener.handle(req, res);
     await listener.settled();
     return writeHead.mock.calls[0]?.[0];
   }

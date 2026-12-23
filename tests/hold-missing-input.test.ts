@@ -56,7 +56,7 @@ beforeEach(async () => {
 const answer = (updateId: number, text: string) =>
   reply({ updateId, fromId: 1001, text, replyTo: card });
 const post = (listener: ReturnType<typeof telegramWebhookListener>, update: object) =>
-  listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
+  listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
 const pending = async () =>
   (await world.board.listPauses({ allTenants: true, pauseId: PAUSE_A })).items.length;
 

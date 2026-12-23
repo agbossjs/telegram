@@ -32,6 +32,7 @@ export const SHARDS = {
       "tests/telegram-binding.test.ts",
       "tests/telegram-handler.test.ts",
       "tests/telegram-answers.test.ts",
+      "tests/telegram-mount.test.ts",
       "tests/telegram-inbound-report.test.ts",
       "tests/update-parse.test.ts",
       "tests/callback-data.test.ts",

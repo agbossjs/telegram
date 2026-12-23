@@ -85,7 +85,7 @@ channelTransportContract({
       }),
       // a node server hands the listener its headers lower-cased
       handle: (request) =>
-        listener.handle({
+        listener.statusOf({
           headers: Object.fromEntries(
             Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]),
           ),

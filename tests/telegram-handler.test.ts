@@ -20,7 +20,7 @@ function setup(options: Options = {}, open = true) {
   if (open) world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
   const listener = telegramWebhookListener(one.app, { secretToken: SECRET, ...options });
   const send = (update: object) =>
-    listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
+    listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
   return { world, one, listener, send };
 }
 
@@ -103,7 +103,7 @@ describe("what a click is checked against, in order", () => {
       },
     };
     const listener = telegramWebhookListener(hiding, { secretToken: SECRET });
-    const status = await listener.handle({
+    const status = await listener.statusOf({
       headers: { [SECRET_HEADER]: SECRET },
       body: JSON.stringify(reply({ updateId: 1, fromId: 1, text: "yes", replyTo: 101 })),
     });
@@ -224,7 +224,7 @@ describe("the HTTP side", () => {
 
   it("a request that breaks while its body is read is 400, logged without the body, and resumes nothing", async () => {
     const x = exchange({ secret: SECRET, fail: new Error("aborted") });
-    x.listener.handler(x.req, x.res);
+    x.listener.handle(x.req, x.res);
     await x.listener.settled();
     expect(x.writeHead).toHaveBeenCalledExactlyOnceWith(400);
     expect(x.one.logger.entries.map((e) => `${e.code}|${e.message}`)).toStrictEqual([
@@ -235,15 +235,15 @@ describe("the HTTP side", () => {
 
   it("answers 405 and 401 before it reads anything, and writes nothing to a response that is gone", async () => {
     const get = exchange({ method: "GET", secret: SECRET });
-    get.listener.handler(get.req, get.res);
+    get.listener.handle(get.req, get.res);
     await get.listener.settled();
     expect(get.writeHead).toHaveBeenCalledExactlyOnceWith(405);
     const none = exchange({});
-    none.listener.handler(none.req, none.res);
+    none.listener.handle(none.req, none.res);
     await none.listener.settled();
     expect(none.writeHead).toHaveBeenCalledExactlyOnceWith(401);
     const gone = exchange({ secret: SECRET, destroyed: true });
-    gone.listener.handler(gone.req, gone.res);
+    gone.listener.handle(gone.req, gone.res);
     await gone.listener.settled();
     expect(gone.writeHead).not.toHaveBeenCalled();
   });
@@ -258,7 +258,7 @@ describe("the HTTP side", () => {
       unhandled.push(reason);
     };
     process.on("unhandledRejection", watch);
-    x.listener.handler(x.req, x.res);
+    x.listener.handle(x.req, x.res);
     await x.listener.settled();
     await new Promise((resolve) => setImmediate(resolve));
     process.off("unhandledRejection", watch);
@@ -285,7 +285,7 @@ describe("the HTTP side", () => {
     vi.spyOn(res, "end").mockReturnValue(res);
     req.push(JSON.stringify(approve(1, PAUSE_A)));
     req.push(null);
-    listener.handler(req, res);
+    listener.handle(req, res);
     let isSettled = false;
     const settled = listener.settled().then(() => {
       isSettled = true;

@@ -26,13 +26,15 @@ export interface WebhookRequest {
   readonly body: string;
 }
 
+/** The shape `@agboss/core/http` mounts (agbossjs/agboss#1617): it takes the request itself, for the secret is checked before the body is read. */
 export interface TelegramWebhookListener {
-  /** `http.createServer(listener.handler)`. */
-  readonly handler: (req: IncomingMessage, res: ServerResponse) => void;
+  readonly kind: "node-http";
+  /** `http.createServer(listener.handle)`. */
+  readonly handle: (req: IncomingMessage, res: ServerResponse) => void;
   /** The status one request is answered with: `401` unless the secret matches, before anything is read or run. */
-  handle(request: WebhookRequest): Promise<number>;
+  readonly statusOf: (request: WebhookRequest) => Promise<number>;
   /** Resolves when the requests in flight have ended and every person was told (before closing the server and the application). */
-  settled(): Promise<void>;
+  readonly settled: () => Promise<void>;
 }
 
 const STATUS: Readonly<Record<UpdateStatus, number>> = {
@@ -86,7 +88,7 @@ export function telegramWebhookListener(
     }
   };
 
-  const handle = async (request: WebhookRequest): Promise<number> => {
+  const statusOf = async (request: WebhookRequest): Promise<number> => {
     const report = measureInbound(source);
     const { status, outcome } = await judge(request);
     report(outcome);
@@ -97,10 +99,11 @@ export function telegramWebhookListener(
     serveRequest(req, res, { secret, judge, log, source, maxBodyBytes: options.maxBodyBytes });
 
   return {
-    handler: (req, res) => {
+    kind: "node-http",
+    handle: (req, res) => {
       running.track(serve(req, res));
     },
-    handle,
+    statusOf,
     settled: () => running.settled().then(() => updates.settled()),
   };
 }

@@ -88,7 +88,7 @@ An answer is recorded with `app.enqueueResume`, and Telegram is acknowledged as 
 
 ### How do I run the signed webhook?
 
-Call `setWebhook` with a `secret_token` of 16 to 256 characters from `A-Za-z0-9_-`, then pass the same secret to `telegramWebhookListener`. A request without the exact `X-Telegram-Bot-Api-Secret-Token` header is answered `401` before its body is read; the comparison hashes both sides and uses `timingSafeEqual`, and an absent or repeated header fails closed.
+Call `setWebhook` with a `secret_token` of 16 to 256 characters from `A-Za-z0-9_-`, then pass the same secret to `telegramWebhookListener`. It is `{ kind: "node-http", handle, settled }`, the listener `@agboss/core/http` takes in `webhooks`, so an application served by it mounts this one as it is; `settled()` covers the work that outlives its answer, and the drain waits for it. A request without the exact `X-Telegram-Bot-Api-Secret-Token` header is answered `401` before its body is read; the comparison hashes both sides and uses `timingSafeEqual`, and an absent or repeated header fails closed.
 
 ```ts
 import { createServer } from "node:http";
@@ -98,7 +98,7 @@ import { choices } from "./choices.js";
 
 export async function serveWebhook(app: TelegramApp, secretToken: string) {
   const listener = telegramWebhookListener(app, { secretToken, choices });
-  const server = createServer(listener.handler).listen(8080);
+  const server = createServer(listener.handle).listen(8080);
   return async () => {
     server.close();
     await listener.settled(); // the requests in flight and the words to the people, before closing the application

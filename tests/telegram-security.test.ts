@@ -14,7 +14,7 @@ const send = (
   body: unknown,
   secret?: string,
 ) =>
-  listener.handle({
+  listener.statusOf({
     headers: secret === undefined ? {} : { [SECRET_HEADER]: secret },
     body: JSON.stringify(body),
   });
@@ -51,7 +51,7 @@ describe("webhook authenticity: the secret token, fail closed", () => {
 
   it("a repeated header (an array) is refused", async () => {
     const { world, listener } = setup();
-    const status = await listener.handle({
+    const status = await listener.statusOf({
       headers: { [SECRET_HEADER]: [SECRET, SECRET] },
       body: JSON.stringify(approve(1, PAUSE_A)),
     });
@@ -61,10 +61,10 @@ describe("webhook authenticity: the secret token, fail closed", () => {
 
   it("decides on the secret before it parses the body: a forged non-JSON request is 401, not 400", async () => {
     const { listener } = setup();
-    expect(await listener.handle({ headers: {}, body: "{not json" })).toBe(401);
-    expect(await listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: "{not json" })).toBe(
-      400,
-    );
+    expect(await listener.statusOf({ headers: {}, body: "{not json" })).toBe(401);
+    expect(
+      await listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: "{not json" }),
+    ).toBe(400);
   });
 
   it("the right secret answers the pause once, as the Telegram user, in the pause's own tenant", async () => {
@@ -97,7 +97,7 @@ describe("the listener on a real HTTP server (loopback)", () => {
 
   async function serve() {
     const { world, listener } = setup();
-    const server = createServer(listener.handler);
+    const server = createServer(listener.handle);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     closers.push(() => server.close());
     const port = (server.address() as AddressInfo).port;
@@ -121,7 +121,7 @@ describe("the listener on a real HTTP server (loopback)", () => {
     const world = new World();
     const one = world.instance();
     const listener = telegramWebhookListener(one.app, { secretToken: SECRET, maxBodyBytes: 64 });
-    const server = createServer(listener.handler);
+    const server = createServer(listener.handle);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     closers.push(() => server.close());
     const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/`;

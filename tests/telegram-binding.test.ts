@@ -19,7 +19,7 @@ function setup(tenantId?: string) {
     ...(tenantId === undefined ? {} : { tenantId }),
   });
   const send = (update: object) =>
-    listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
+    listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
   return { world, one, listener, send };
 }
 
@@ -62,7 +62,7 @@ describe("a click is bound to the card its pause was posted as", () => {
     const world = new World();
     world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
     const listener = telegramWebhookListener(world.instance().app, { secretToken: SECRET });
-    await listener.handle({
+    await listener.statusOf({
       headers: { [SECRET_HEADER]: SECRET },
       body: JSON.stringify(approve(1, PAUSE_A)),
     });
@@ -93,7 +93,7 @@ describe("a click is bound to the card its pause was posted as", () => {
       },
     };
     const listener = telegramWebhookListener(lying, { secretToken: SECRET });
-    await listener.handle({
+    await listener.statusOf({
       headers: { [SECRET_HEADER]: SECRET },
       body: JSON.stringify(approve(1, PAUSE_A)),
     });
@@ -109,7 +109,7 @@ describe("the listener survives a broken request", () => {
       unhandled.push(reason);
     };
     process.on("unhandledRejection", watch);
-    const server = createServer(listener.handler);
+    const server = createServer(listener.handle);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = (server.address() as AddressInfo).port;
     await new Promise<void>((resolve) => {
@@ -141,7 +141,7 @@ describe("the listener survives a broken request", () => {
       secretToken: SECRET,
       maxBodyBytes: 20,
     });
-    const server = createServer(listener.handler);
+    const server = createServer(listener.handle);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/`;
     const post = async (body: string, secret?: string) =>

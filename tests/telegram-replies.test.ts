@@ -10,7 +10,7 @@ function setup() {
   const one = world.instance();
   const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
   const send = (update: object) =>
-    listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
+    listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
   return { world, one, send };
 }
 
