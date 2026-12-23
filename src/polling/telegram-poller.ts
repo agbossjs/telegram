@@ -3,6 +3,7 @@ import { seconds } from "@agboss/core/units";
 import { codeOf } from "../support/error-code.js";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramLog } from "../support/telegram-log.js";
+import { inboundOutcomeOf, measureInbound, type InboundSource } from "../update/inbound-report.js";
 import { parseUpdate } from "../update/telegram-update.js";
 import type { TelegramUpdateHandler } from "../update/update-handler.js";
 import { LeaderLease, RENEW_EVERY } from "./leader-lease.js";
@@ -28,6 +29,7 @@ export class TelegramPoller {
     private readonly clock: Clock,
     private readonly log: TelegramLog,
     private readonly longPollSeconds: number,
+    private readonly source: InboundSource,
   ) {}
 
   start(): void {
@@ -101,7 +103,10 @@ export class TelegramPoller {
     for (const raw of batch) {
       if (signal.aborted) break;
       const update = parseUpdate(raw);
-      if (update === undefined) continue;
+      if (update === undefined) {
+        measureInbound(this.source)("ignored");
+        continue;
+      }
       if (!(await this.#handled(update, signal))) break;
       next = update.updateId + 1;
     }
@@ -123,20 +128,28 @@ export class TelegramPoller {
     return Array.isArray(result) ? (result as readonly unknown[]) : [];
   }
 
-  /** Whether the update is done with: handled, or given up on after its attempts (its button stays pressable). */
+  /**
+   * Whether the update is done with: handled, or given up on after its attempts (its button stays pressable). The
+   * inbound metric is told of it once, whatever its attempts (#1612).
+   */
   async #handled(
     update: NonNullable<ReturnType<typeof parseUpdate>>,
     signal: AbortSignal,
   ): Promise<boolean> {
+    const report = measureInbound(this.source);
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       try {
-        await this.updates.handle(update);
+        report(inboundOutcomeOf(await this.updates.handle(update)));
         return true;
       } catch {
-        if (signal.aborted) return false;
+        if (signal.aborted) {
+          report("failed"); // served again to the next leader, and counted again there
+          return false;
+        }
         await this.clock.sleep(seconds(attempt), signal);
       }
     }
+    report("failed");
     this.log.error("telegram.update-dropped", "an update failed every attempt and was set aside");
     return true;
   }

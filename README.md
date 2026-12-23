@@ -121,7 +121,19 @@ export function poll(app: TelegramApp) {
 
 ### How are duplicates and restarts handled?
 
-`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is answered `Settled` without a call, and a pause that is already closed answers "This request is already answered or closed." An update that fails three attempts is logged and set aside.
+`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already closed answers "This request is already answered or closed." An update that fails three attempts is logged and set aside.
+
+### Which metrics and traces are reported?
+
+The webhook and the poller tell the application's meter of each delivery once, through the core's `reportChannelInbound`: the channel (the `channel` option, default `telegram`; give it the `@Channel` name, because the core reports a name the application does not declare as `unknown`), the transport (`webhook` or `bot-poll`), the outcome and the seconds it took. No text, id or person is reported, and an application without a `meterProvider` records nothing.
+
+- **`accepted`:** the pause was resumed.
+- **`duplicate`:** the `update_id` was handled before, or is being handled, in this process.
+- **`ignored`:** nothing to answer: another update, a button or a chat that is not ours, a pause that is closed or gone, an unreadable reply or body, a body over the limit.
+- **`unauthorized`:** the secret is not the webhook's, or the person may not answer.
+- **`failed`:** handling failed. The poller counts an update once, after its last attempt.
+
+A `traceparent` (and `tracestate`) header on a webhook request is handed to `app.resume` as `traceContext`, so the resume joins that trace. Telegram sends none itself; a proxy or collector in front of the webhook may. Polled updates have none.
 
 ## Who can answer a pause?
 

@@ -1,5 +1,5 @@
 import { PauseError } from "@agboss/core";
-import type { ListedPause, ResumeRequest } from "@agboss/core";
+import type { ListedPause, ResumeRequest, W3CTraceContext } from "@agboss/core";
 import { answerCallback, sendMessage } from "../client/bot-methods.js";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramChoice } from "../channel/telegram-channel-options.js";
@@ -15,8 +15,10 @@ import type { CallbackQuery, TelegramUpdate, TextMessage } from "./telegram-upda
 export enum UpdateStatus {
   /** The pause was answered by it. */
   Applied = "applied",
-  /** The pause is closed, gone, or the update was seen before: nothing to do. */
+  /** The pause is closed or gone: nothing to do. */
   Settled = "settled",
+  /** The update was seen before (handled, or being handled): nothing is done again. */
+  Duplicate = "duplicate",
   /** Not for us, or not readable: dropped. */
   Ignored = "ignored",
   /** The person may not answer this pause: nothing was recorded. */
@@ -30,6 +32,8 @@ export interface UpdateHandlerOptions {
   readonly allowedChatIds?: readonly number[];
   /** When given, only pauses of this tenant are answered (the tenant this bot serves). */
   readonly tenantId?: string;
+  /** The name of the `@Channel` the inbound metric (#1612) is told of; default `"telegram"`. */
+  readonly channel?: string;
 }
 
 const SEEN_LIMIT = 10_000;
@@ -37,7 +41,7 @@ const SEEN_LIMIT = 10_000;
 /**
  * What an update does to a pause, the same for the webhook and the poller. A button names its pause by id and nothing
  * else: the tenant is read from the pause itself, the decision from the button's action, the actor from Telegram's own
- * `from.id`. An update whose `update_id` was handled (or is being handled) is answered `Settled` without a call.
+ * `from.id`. An update whose `update_id` was handled (or is being handled) is answered `Duplicate` without a call.
  */
 export class TelegramUpdateHandler {
   readonly #seen = new BoundedMap<null>(SEEN_LIMIT);
@@ -49,21 +53,22 @@ export class TelegramUpdateHandler {
     private readonly options: UpdateHandlerOptions = {},
   ) {}
 
-  async handle(update: TelegramUpdate): Promise<UpdateStatus> {
+  /** `traceContext`: the caller's trace, which the resume continues (#1611); a polled update has none. */
+  async handle(update: TelegramUpdate, traceContext?: W3CTraceContext): Promise<UpdateStatus> {
     const key = String(update.updateId);
-    if (this.#seen.has(key)) return UpdateStatus.Settled;
+    if (this.#seen.has(key)) return UpdateStatus.Duplicate;
     this.#seen.set(key, null);
     try {
-      return await this.#dispatch(update);
+      return await this.#dispatch(update, traceContext);
     } catch (error) {
       this.#seen.delete(key); // a failure is retried, by Telegram or by the poller
       throw error;
     }
   }
 
-  async #dispatch(update: TelegramUpdate): Promise<UpdateStatus> {
-    if (update.callback !== undefined) return this.#click(update.callback);
-    if (update.message !== undefined) return this.#reply(update.message);
+  async #dispatch(update: TelegramUpdate, trace?: W3CTraceContext): Promise<UpdateStatus> {
+    if (update.callback !== undefined) return this.#click(update.callback, trace);
+    if (update.message !== undefined) return this.#reply(update.message, trace);
     return UpdateStatus.Ignored;
   }
 
@@ -72,7 +77,7 @@ export class TelegramUpdateHandler {
     return allowed === undefined || allowed.some((id) => id === chatId);
   }
 
-  async #click(click: CallbackQuery): Promise<UpdateStatus> {
+  async #click(click: CallbackQuery, trace?: W3CTraceContext): Promise<UpdateStatus> {
     const button = this.#buttonOf(click);
     if (button === undefined) {
       await this.#toast(click.id, "This button is not valid.");
@@ -88,7 +93,7 @@ export class TelegramUpdateHandler {
       await this.#toast(click.id, "This button is not valid.");
       return UpdateStatus.Ignored;
     }
-    const status = await this.#resume(pause, { decision: decision.value }, click.fromId);
+    const status = await this.#resume(pause, { decision: decision.value }, click.fromId, trace);
     await this.#toast(click.id, toastOf(status));
     return status;
   }
@@ -116,14 +121,14 @@ export class TelegramUpdateHandler {
     return this.options.tenantId === undefined || pause.tenantId === this.options.tenantId;
   }
 
-  async #reply(message: TextMessage): Promise<UpdateStatus> {
+  async #reply(message: TextMessage, trace?: W3CTraceContext): Promise<UpdateStatus> {
     if (message.replyToMessageId === undefined || !this.#isAllowed(message.chatId))
       return UpdateStatus.Ignored;
     const ref = `${String(message.chatId)}:${String(message.replyToMessageId)}`;
     const pause = await this.#find({ externalRef: ref });
     if (pause === undefined || !this.#isTenant(pause)) return UpdateStatus.Ignored;
     try {
-      return await this.#resume(pause, { reply: message.text }, message.fromId);
+      return await this.#resume(pause, { reply: message.text }, message.fromId, trace);
     } catch (error) {
       if (!(error instanceof PauseError.UninterpretableReply)) throw error;
       await this.#tell(message, "I could not read that as an answer.");
@@ -153,6 +158,7 @@ export class TelegramUpdateHandler {
     pause: ListedPause & { readonly pauseId: string },
     answer: { readonly decision: unknown } | { readonly reply: string },
     fromId: number,
+    traceContext: W3CTraceContext | undefined,
   ): Promise<Answered> {
     const { pauseId } = pause;
     const request: ResumeRequest =
@@ -160,7 +166,11 @@ export class TelegramUpdateHandler {
         ? { pauseId, decision: answer.decision }
         : { pauseId, reply: answer.reply };
     try {
-      await this.app.resume(request, { tenantId: pause.tenantId, actor: { id: String(fromId) } });
+      await this.app.resume(request, {
+        tenantId: pause.tenantId,
+        actor: { id: String(fromId) },
+        ...(traceContext === undefined ? {} : { traceContext }),
+      });
       return UpdateStatus.Applied;
     } catch (error) {
       if (

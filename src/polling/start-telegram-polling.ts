@@ -45,6 +45,7 @@ export function startTelegramPolling(
     clock,
     log,
     options.longPollSeconds ?? 10,
+    { app, clock, channel: options.channel, transport: "bot-poll" },
   );
   poller.start();
   return { stop: () => poller.stop() };
