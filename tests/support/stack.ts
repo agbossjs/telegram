@@ -30,7 +30,7 @@ export interface Instance {
 }
 
 export function instanceOf(parts: {
-  readonly board: Pick<TelegramApp, "resume" | "listPauses">;
+  readonly board: Pick<TelegramApp, "enqueueResume" | "listPauses">;
   readonly telegram: FakeTelegram;
   readonly clock: VirtualClock;
   readonly limits: FakeRateLimits;
@@ -50,7 +50,7 @@ export function instanceOf(parts: {
     [TelegramSettings, settings],
   ]);
   const app: TelegramApp = {
-    resume: (request, options) => parts.board.resume(request, options),
+    enqueueResume: (request, options) => parts.board.enqueueResume(request, options),
     listPauses: (query) => parts.board.listPauses(query),
     resolve: (token) => {
       const found = known.get(token);

@@ -1,0 +1,68 @@
+import { answerCallback, sendMessage } from "../client/bot-methods.js";
+import type { TelegramApiClient } from "../client/telegram-api-client.js";
+import { codeOf } from "../support/error-code.js";
+import { InFlight } from "../support/in-flight.js";
+import type { TelegramLog } from "../support/telegram-log.js";
+import { BoundedMap } from "./bounded-map.js";
+import type { CallbackQuery, TextMessage } from "./telegram-update.js";
+
+const TOASTED_LIMIT = 10_000;
+
+/**
+ * Tells a person what became of their tap or reply, beside the delivery: Telegram is acknowledged when the answer is
+ * recorded, not when the words arrive. A failure to tell is logged by its code and fails nothing.
+ */
+export class PersonTeller {
+  readonly #toasted = new BoundedMap<null>(TOASTED_LIMIT);
+  readonly #telling = new InFlight();
+
+  constructor(
+    private readonly client: TelegramApiClient,
+    private readonly log: TelegramLog,
+  ) {}
+
+  /** A toast on the tapped button. Telegram takes one per tap: a tap that had its toast is told by a message under the card. */
+  click(click: CallbackQuery, text: string): void {
+    if (!this.#toasted.has(click.id)) this.#toast(click, text);
+    else if (click.chatId !== undefined && click.messageId !== undefined)
+      this.#send(click.chatId, click.messageId, text);
+  }
+
+  /** Stops the button's spinner when the answer could not be recorded yet; once, however often it is tried again. */
+  clickDelayed(click: CallbackQuery): void {
+    if (!this.#toasted.has(click.id))
+      this.#toast(click, "Not recorded yet. It will be tried again.");
+  }
+
+  /** A message under the person's reply. */
+  reply(message: TextMessage, text: string): void {
+    this.#send(message.chatId, message.messageId, text);
+  }
+
+  /** Resolves when everything said so far has been sent, or has failed. */
+  settled(): Promise<void> {
+    return this.#telling.settled();
+  }
+
+  #toast(click: CallbackQuery, text: string): void {
+    this.#toasted.set(click.id, null);
+    this.#track(answerCallback(this.client, click.id, text), (code) => {
+      const message = `answerCallbackQuery failed: ${code}`;
+      this.log.warn("telegram.answer-callback-failed", message);
+    });
+  }
+
+  #send(chatId: number, replyTo: number, text: string): void {
+    this.#track(sendMessage(this.client, String(chatId), text, { replyTo }), (code) => {
+      this.log.warn("telegram.send-failed", `sendMessage failed: ${code}`);
+    });
+  }
+
+  #track(work: Promise<unknown>, onFailed: (code: string) => void): void {
+    this.#telling.track(
+      work.catch((error: unknown) => {
+        onFailed(codeOf(error));
+      }),
+    );
+  }
+}

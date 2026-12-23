@@ -74,12 +74,11 @@ describe("the inbound metric (#1612) of the webhook: one report per delivery", (
   it("duplicate for an update handled before, or still being handled; the pause is resumed once", async () => {
     const release = world.board.hold();
     const { send } = listen();
-    const first = send(approve(1, PAUSE_A));
-    expect(await send(approve(1, PAUSE_A))).toBe(200);
+    const both = [send(approve(1, PAUSE_A)), send(approve(1, PAUSE_A))];
     release();
-    await first;
+    expect(await Promise.all(both)).toStrictEqual([200, 200]);
     expect(await send(approve(1, PAUSE_A))).toBe(200);
-    expect(outcomes()).toStrictEqual(["duplicate", "accepted", "duplicate"]);
+    expect(outcomes().sort()).toStrictEqual(["accepted", "duplicate", "duplicate"]);
     expect(world.board.seen).toHaveLength(1);
   });
 
@@ -214,16 +213,7 @@ describe("the inbound metric (#1612) of the poller: one report per update", () =
     expect(reports[0]?.report.durationSeconds).toBeGreaterThanOrEqual(1);
   });
 
-  it("an update set aside after every attempt is one failed", async () => {
-    world.board.fail(new Error("down"), 3);
-    world.telegram.enqueue(approve(1, PAUSE_A));
-    poll();
-    await advanceUntilReported(1);
-    expect(world.board.seen).toHaveLength(3);
-    expect(outcomes()).toStrictEqual(["failed"]);
-  });
-
-  it("an update that fails while the poller stops is one failed; those left for the next leader are not reported", async () => {
+  it("an update that still fails when the poller stops is one failed; those left for the next leader are not reported", async () => {
     const release = world.board.hold();
     world.board.fail(new Error("down"), 5);
     world.telegram.enqueue(approve(1, PAUSE_A));

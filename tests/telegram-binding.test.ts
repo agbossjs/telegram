@@ -199,9 +199,10 @@ describe("small guards", () => {
   });
 
   it("failures of the toast are logged by code and do not fail the update", async () => {
-    const { world, one, send } = setup();
+    const { world, one, listener, send } = setup();
     world.telegram.failOnce("answerCallbackQuery", 400, "query is too old");
     expect(await send(approve(1, PAUSE_A))).toBe(200);
+    await listener.settled();
     expect(one.logger.entries.map((e) => `${e.code}|${e.message}`)).toStrictEqual([
       "telegram.answer-callback-failed|answerCallbackQuery failed: 400",
     ]);

@@ -7,9 +7,11 @@ export interface BoardPause {
   readonly pauseId: string;
   readonly tenantId: string;
   readonly externalRef?: string;
+  /** The `@Channel` it was asked through; default `refund-telegram`. */
+  readonly channel?: string;
 }
 
-/** One resume as the application saw it. */
+/** One `enqueueResume` as the application saw it. */
 export interface SeenAnswer {
   readonly request: ResumeRequest;
   readonly options: ResumeOptions | undefined;
@@ -28,7 +30,9 @@ export class FakeBoard {
   #failures = 0;
   #failure: Error | undefined;
 
-  /** Holds every resume until the returned function is called (an answer in flight). */
+  #listFailures = 0;
+
+  /** Holds every answer until the returned function is called (an answer in flight). */
   hold(): () => void {
     let release: () => void = () => undefined;
     this.#gate = new Promise<void>((resolve) => {
@@ -37,7 +41,12 @@ export class FakeBoard {
     return release;
   }
 
-  /** The next `times` resumes throw `error` (an outage). */
+  /** The next `times` listings fail (the store is down). */
+  failListings(times: number): void {
+    this.#listFailures = times;
+  }
+
+  /** The next `times` answers throw `error` (an outage). */
   fail(error: Error, times = 1): void {
     this.#failure = error;
     this.#failures = times;
@@ -51,12 +60,15 @@ export class FakeBoard {
     this.#refused.add(actorId);
   }
 
-  get answered(): readonly SeenAnswer[] {
-    return this.seen.filter((one) => !this.#open.has(one.request.pauseId));
-  }
+  /** The answers that were recorded, in order. */
+  readonly answered: SeenAnswer[] = [];
 
   listPauses(query: AllTenantsQuery): Promise<{ items: ListedPause[] }> {
     this.listings.push(query);
+    if (this.#listFailures > 0) {
+      this.#listFailures -= 1;
+      return Promise.reject(new Error("store down"));
+    }
     const found = [...this.#open.values()].filter(
       (one) =>
         (query.pauseId === undefined || one.pauseId === query.pauseId) &&
@@ -65,7 +77,7 @@ export class FakeBoard {
     return Promise.resolve({ items: found.map(listed) });
   }
 
-  async resume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {
+  async enqueueResume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {
     this.seen.push({ request, options });
     await this.#gate;
     if (this.#failure !== undefined && this.#failures > 0) {
@@ -75,6 +87,7 @@ export class FakeBoard {
     const refusal = this.#refusalOf(request, options);
     if (refusal !== undefined) throw refusal;
     this.#open.delete(request.pauseId);
+    this.answered.push({ request, options });
     return {};
   }
 
@@ -99,7 +112,7 @@ const listed = (pause: BoardPause): ListedPause => ({
   respondent: PauseRespondent.Delegate,
   step: "clerk-agent",
   target: "refund-tool-approval",
-  channel: "refund-telegram",
+  channel: pause.channel ?? "refund-telegram",
   input: { amount: 10 },
   toolCall: { callId: "call-1", tool: "refund" },
   trail: [],

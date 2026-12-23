@@ -277,6 +277,7 @@ describe("secrets never reach a log, an error or a printed object", () => {
     const { world, one, listener } = setup();
     world.telegram.failOnce("answerCallbackQuery", 400, "Bad Request: query is too old");
     await send(listener, approve(1, PAUSE_A), SECRET);
+    await listener.settled();
     expect(one.logger.entries.length).toBeGreaterThan(0);
     for (const secret of [world.telegram.token, SECRET, "refund"])
       expect(one.logger.text).not.toContain(secret);

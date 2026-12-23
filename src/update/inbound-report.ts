@@ -4,7 +4,7 @@ import {
   type ChannelInboundTransport,
   type Clock,
 } from "@agboss/core";
-import { UpdateStatus } from "./update-handler.js";
+import { UpdateStatus } from "./update-status.js";
 
 /** What became of an update, in the core's words for the inbound metric (#1612). */
 const INBOUND: Readonly<Record<UpdateStatus, ChannelInboundOutcome>> = {

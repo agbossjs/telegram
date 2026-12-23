@@ -1,13 +1,14 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { Clock, Logger, type ChannelInboundOutcome } from "@agboss/core";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
-import type { TelegramApp } from "../support/telegram-app.js";
+import { InFlight } from "../support/in-flight.js";
+import { assertQueuesAnswers, type TelegramApp } from "../support/telegram-app.js";
 import { TelegramLog } from "../support/telegram-log.js";
 import { inboundOutcomeOf, measureInbound, type InboundSource } from "../update/inbound-report.js";
 import { parseUpdate } from "../update/telegram-update.js";
-import { TelegramUpdateHandler, UpdateStatus } from "../update/update-handler.js";
+import { TelegramUpdateHandler } from "../update/update-handler.js";
 import type { UpdateHandlerOptions } from "../update/update-handler.js";
-import { InFlight } from "./in-flight.js";
+import { UpdateStatus } from "../update/update-status.js";
 import { readBody } from "./read-body.js";
 import { SECRET_TOKEN_HEADER, SecretToken } from "./secret-token.js";
 import { traceContextOf } from "./trace-context.js";
@@ -30,7 +31,7 @@ export interface TelegramWebhookListener {
   readonly handler: (req: IncomingMessage, res: ServerResponse) => void;
   /** The status one request is answered with: `401` unless the secret matches, before anything is read or run. */
   handle(request: WebhookRequest): Promise<number>;
-  /** Resolves when the requests in flight have ended (before closing the server and the application). */
+  /** Resolves when the requests in flight have ended and every person was told (before closing the server and the application). */
   settled(): Promise<void>;
 }
 
@@ -39,19 +40,23 @@ const STATUS: Readonly<Record<UpdateStatus, number>> = {
   [UpdateStatus.Settled]: 200,
   [UpdateStatus.Duplicate]: 200,
   [UpdateStatus.Ignored]: 200,
+  // the core's transport contract asks for a 4xx here; the redelivery it causes is a duplicate, answered 200
   [UpdateStatus.Refused]: 403,
 };
 
 /**
  * `telegramWebhookListener(app, { secretToken })` — Telegram's signed webhook: a request without the exact secret in
  * `X-Telegram-Bot-Api-Secret-Token` is `401` and nothing is read or run. The client, the logger and the clock come from
- * `app.resolve`. A redelivered update (the same `update_id`) is answered `200` and runs once.
+ * `app.resolve`. A `200` means that the answer is recorded (`app.enqueueResume`) or never can be; a redelivered update
+ * (the same `update_id`) runs once and ends as its first delivery does. Throws when the application cannot record an
+ * answer for a worker.
  * Every delivery is told to the inbound metric once (#1612); a request that is no POST is none.
  */
 export function telegramWebhookListener(
   app: TelegramApp,
   options: TelegramWebhookOptions,
 ): TelegramWebhookListener {
+  assertQueuesAnswers(app);
   const secret = new SecretToken(options.secretToken);
   const clock = app.resolve(Clock);
   const log = new TelegramLog(app.resolve(Logger), clock);
@@ -96,7 +101,7 @@ export function telegramWebhookListener(
       running.track(serve(req, res));
     },
     handle,
-    settled: () => running.settled(),
+    settled: () => running.settled().then(() => updates.settled()),
   };
 }
 
