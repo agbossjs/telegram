@@ -72,7 +72,8 @@ const answer = (updateId: number, text: string) =>
 const post = (listener: ReturnType<typeof telegramWebhookListener>, update: object) =>
   listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
 const pending = async () =>
-  (await world.board.findPauses({ externalRef: `100:${String(card)}` })).items.length;
+  (await world.board.findPauses({ channel: CHANNEL, externalRef: `100:${String(card)}` })).items
+    .length;
 
 describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
   it("shows every expected field on its own line and how to answer, with no Approve / Reject", () => {
