@@ -20,8 +20,8 @@ import { instanceOf } from "./support/stack.js";
 import { click } from "./support/updates.js";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 
-/** The `@Channel` the contract's pauses are asked through. */
-const CHANNEL = "refund-approval-channel";
+/** What a tap is told that was not refused: the contract's `told()` is of answers refused. */
+const NO_REFUSAL = ["Recorded.", "Not recorded yet. It will be tried again."];
 const REPLACED = "fedcba9876543210fedcba9876543210";
 const SECRET = testSecret("contract-secret-token-0123456789", "TELEGRAM_WEBHOOK_SECRET").reveal();
 const USERS = { [TransportUser.Authorized]: 1001, [TransportUser.Unauthorized]: 2002 };
@@ -37,7 +37,7 @@ const ELSEWHERE = { chatId: 555, messageId: 9_999 };
 channelTransportContract({
   name: "Telegram",
   secretHeader: "X-Telegram-Bot-Api-Secret-Token",
-  harness: async ({ app, clock }) => {
+  harness: async ({ app, clock, channel: name }) => {
     const telegram = new FakeTelegram();
     const limits = new FakeRateLimits(clock);
     // the core finds a pause by the application instance, so the fake one itself is given; the bot's client is added to it
@@ -49,7 +49,8 @@ channelTransportContract({
     const transport: TelegramApp = Object.assign(app, { resolve: one.app.resolve });
     const options = new TelegramChannelOptions({ chatId: String(CHAT) });
     const channel = new TelegramChannel(one.client, new TelegramNoticeMemory(), options);
-    const listener = telegramWebhookListener(transport, { secretToken: SECRET, channel: CHANNEL });
+    const scope = { channel: name, allTenants: true } as const;
+    const listener = telegramWebhookListener(transport, { secretToken: SECRET, ...scope });
     // the card the contract's pause is answered on, and the one a later send replaces
     const cards = new Map<string, number>();
     for (const pauseId of [REPLACED, TRANSPORT_PAUSE]) {
@@ -75,6 +76,20 @@ channelTransportContract({
       });
     };
     const polling: { stop(): Promise<void> }[] = [];
+    /** One leader polls until what waits at Telegram was read: the tap is told of, or nothing is left. */
+    const round = async (): Promise<undefined> => {
+      const taps = telegram.callsOf("answerCallbackQuery").length;
+      const polls = telegram.callsOf("getUpdates").length;
+      const handle = startTelegramPolling(transport, scope);
+      polling.push(handle);
+      await vi.waitFor(() => {
+        expect(telegram.callsOf("getUpdates").length).toBeGreaterThan(polls);
+        const isTold = telegram.callsOf("answerCallbackQuery").length > taps;
+        expect(isTold || telegram.queued === 0).toBe(true);
+      });
+      await handle.stop();
+      return undefined;
+    };
     const harness: ChannelTransportHarness = {
       channel,
       externalRef: `${String(CHAT)}:${String(card)}`,
@@ -92,16 +107,16 @@ channelTransportContract({
           ),
           body: request.body,
         }),
-      natFree: async (answer) => {
+      natFree: (answer) => {
         telegram.enqueue(updateOf(answer));
-        const handle = startTelegramPolling(transport, { channel: CHANNEL });
-        polling.push(handle);
-        await vi.waitFor(() => {
-          expect(telegram.callsOf("answerCallbackQuery")).toHaveLength(1);
-        });
-        await handle.stop();
-        return undefined;
+        return round();
       },
+      natFreeAgain: round,
+      told: () =>
+        telegram
+          .callsOf("answerCallbackQuery")
+          .map((call) => String(call.params.text))
+          .filter((text) => !NO_REFUSAL.includes(text)),
       upstreamEdits: (pauseId) => telegram.editsOf(cards.get(pauseId) ?? -1),
       isReplaced: (pauseId) => telegram.hasNoButtons(cards.get(pauseId) ?? -1),
       close: async () => {

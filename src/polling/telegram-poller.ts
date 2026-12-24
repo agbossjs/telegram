@@ -4,11 +4,13 @@ import { codeOf } from "../support/error-code.js";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramLog } from "../support/telegram-log.js";
 import { LeaderLease, RENEW_EVERY } from "./leader-lease.js";
-import type { UpdateBatch } from "./update-batch.js";
+import { Hold, type UpdateBatch } from "./update-batch.js";
 
 const STANDBY = seconds(5);
 /** The longest wait before a failed update is asked for again, in seconds. */
 const MAX_BACK_OFF = 30;
+/** How soon new updates are asked for while only an answer another instance may take is waited for. */
+const ASIDE = seconds(1);
 const ALLOWED_UPDATES = ["callback_query", "message"];
 
 /**
@@ -102,9 +104,10 @@ export class TelegramPoller {
       return offset;
     }
     const end = await this.batch.handle(batch, offset, signal);
-    this.#heldPolls = end.isHeld ? this.#heldPolls + 1 : 0;
-    if (end.isHeld)
+    this.#heldPolls = end.hold === Hold.Failing ? this.#heldPolls + 1 : 0;
+    if (end.hold === Hold.Failing)
       await this.clock.sleep(seconds(Math.min(2 ** (this.#heldPolls - 1), MAX_BACK_OFF)), signal);
+    if (end.hold === Hold.NotNow) await this.clock.sleep(ASIDE, signal);
     return end.offset;
   }
 

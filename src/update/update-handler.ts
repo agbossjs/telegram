@@ -1,13 +1,14 @@
-import type { ResumeRequest, W3CTraceContext } from "@agboss/core";
-import type { ChannelPause } from "@agboss/core/channel-transport";
+import type { W3CTraceContext } from "@agboss/core";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramChoice } from "../channel/telegram-channel-options.js";
 import { CallbackAction, decodeCallback } from "../codec/callback-data.js";
 import type { CallbackData } from "../codec/callback-data.js";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { TelegramLog } from "../support/telegram-log.js";
-import { GONE, refusalOf, type AnswerRefusal } from "./answer-refusal.js";
+import { recordAnswer } from "./answer-recorder.js";
+import { GONE } from "./answer-refusal.js";
 import { BoundedMap } from "./bounded-map.js";
+import { NotPossibleNowError } from "./not-possible-now-error.js";
 import { PauseFinder, type PauseScope } from "./pause-finder.js";
 import { PersonTeller } from "./person-teller.js";
 import type { CallbackQuery, TelegramUpdate, TextMessage } from "./telegram-update.js";
@@ -30,9 +31,6 @@ const NOBODY =
   "Your reply was sent on behalf of a chat, so I cannot tell who you are, and it was not recorded. Please use the buttons, or reply as yourself.";
 const AMBIGUOUS =
   "More than one open request has this card, so your reply was not recorded. Please use its buttons.";
-
-/** What a person answers a pause with. */
-type Answer = { readonly decision: unknown } | { readonly reply: string };
 
 /**
  * What an update does to a pause, the same for the webhook and the poller. A button names its pause by id and nothing
@@ -107,7 +105,7 @@ export class TelegramUpdateHandler {
     try {
       return await this.#press(click, button, trace);
     } catch (error) {
-      this.#person.clickDelayed(click);
+      this.#person.clickDelayed(click, notNowIn(error));
       throw error;
     }
   }
@@ -123,7 +121,7 @@ export class TelegramUpdateHandler {
       return UpdateStatus.Ignored;
     }
     const refusal =
-      pause === undefined ? GONE : await this.#record(pause, { decision }, click.fromId, trace);
+      pause === undefined ? GONE : await recordAnswer(this.app, pause, { decision }, click, trace);
     this.#person.click(click, refusal?.text ?? "Recorded.");
     return refusal?.status ?? UpdateStatus.Applied;
   }
@@ -163,34 +161,21 @@ export class TelegramUpdateHandler {
       this.#person.reply(message, AMBIGUOUS);
       return UpdateStatus.Ignored;
     }
-    const refusal = await this.#record(pause, { reply: message.text }, message.fromId, trace);
-    if (refusal === undefined) return UpdateStatus.Applied;
-    this.#person.reply(message, refusal.text);
-    return refusal.status;
-  }
-
-  /** Records the answer to `pause` of Telegram user `fromId`, in the tenant the pause itself names; the refusal, if any. */
-  async #record(
-    { pauseId, tenantId }: ChannelPause,
-    answer: Answer,
-    fromId: number,
-    traceContext: W3CTraceContext | undefined,
-  ): Promise<AnswerRefusal | undefined> {
-    const request: ResumeRequest = { pauseId, ...answer };
     try {
-      await this.app.enqueueResume(request, {
-        tenantId,
-        actor: { id: String(fromId) },
-        ...(traceContext === undefined ? {} : { traceContext }),
-      });
-      return undefined;
+      const refusal = await recordAnswer(this.app, pause, { reply: message.text }, message, trace);
+      if (refusal === undefined) return UpdateStatus.Applied;
+      this.#person.reply(message, refusal.text);
+      return refusal.status;
     } catch (error) {
-      const refusal = refusalOf(error);
-      if (refusal === undefined) throw error;
-      return refusal;
+      this.#person.replyDelayed(message, notNowIn(error));
+      throw error;
     }
   }
 }
+
+/** What the person is told of an answer another instance may take; `undefined` for any other failure. */
+const notNowIn = (error: unknown): string | undefined =>
+  error instanceof NotPossibleNowError ? error.text : undefined;
 
 interface Button {
   readonly pauseId: string;

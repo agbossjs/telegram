@@ -1,4 +1,9 @@
-import type { AwaitReplyOutcome, PauseClosedReason } from "@agboss/core";
+import type {
+  AwaitReplyOutcome,
+  ChannelVerifies,
+  PauseAssignment,
+  PauseClosedReason,
+} from "@agboss/core";
 import { ChannelOutcome } from "@agboss/core";
 import { editMessage, parseRef, refOf, sendMessage, stripButtons } from "../client/bot-methods.js";
 import type { SentMessage } from "../client/bot-methods.js";
@@ -11,9 +16,8 @@ import { TelegramChannelOptions } from "./telegram-channel-options.js";
 import { TelegramNoticeMemory } from "./telegram-notice-memory.js";
 
 /** What `send` is asked, as the transport reads it (a `ChannelAsk` of any target is one). */
-export interface TelegramAsk extends CardSubject {
+export interface TelegramAsk extends CardSubject, PauseAssignment {
   readonly pauseId: string;
-  readonly assignees?: readonly string[];
   readonly replaces?: { readonly pauseId: string };
 }
 
@@ -38,6 +42,9 @@ const closedCard = (event: TelegramNotice, status: string): string =>
  * pod is harmless too. A notice with no (or an unreadable) ref edits nothing: no card is guessed.
  */
 export class TelegramChannel {
+  /** What the listeners verify of a person: the chat Telegram says their answer came from. It names no organisation. */
+  readonly verifies: ChannelVerifies = { groups: true };
+
   constructor(
     protected readonly client: TelegramApiClient,
     protected readonly memory: TelegramNoticeMemory,
@@ -49,7 +56,7 @@ export class TelegramChannel {
     if (ask.replaces !== undefined) await this.#takeButtonsOff(ask.replaces.pauseId);
     const sent = await sendMessage(
       this.client,
-      this.options.chatOf(ask.assignees),
+      this.options.chatOf(ask),
       renderCard(ask, { isOpen: true }),
       {
         keyboard: keyboardOf(ask, this.options.choices),

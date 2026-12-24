@@ -1,5 +1,9 @@
 import { PauseStatus } from "@agboss/core";
-import { findChannelPauses, type ChannelPause } from "@agboss/core/channel-transport";
+import {
+  findChannelPauses,
+  type ChannelPause,
+  type ChannelPauseQuery,
+} from "@agboss/core/channel-transport";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { CallbackQuery } from "./telegram-update.js";
 
@@ -7,6 +11,11 @@ import type { CallbackQuery } from "./telegram-update.js";
 export interface PauseScope {
   /** When given, only pauses of this tenant are answered (the tenant this bot serves). */
   readonly tenantId?: string;
+  /**
+   * This bot serves every tenant of an application with a `tenantContext`: the pause found says whose it is. Such an
+   * application needs `tenantId` or this; with neither the core refuses the lookup and no answer is taken.
+   */
+  readonly allTenants?: true;
   /**
    * The name of the `@Channel` whose cards this bot posts: only its pauses are answered, and the inbound metric (#1612)
    * is told it. Message ids of private chats repeat across bots, so the cards of two bots can have one reference.
@@ -26,19 +35,13 @@ export class PauseFinder {
 
   /** The pause a button names, open or closed: `isCardOf` tells whether the click may answer it. */
   async named(pauseId: string): Promise<ChannelPause | undefined> {
-    const { items } = await findChannelPauses(this.app, {
-      pauseId,
-      channel: this.scope.channel,
-    });
+    const { items } = await findChannelPauses(this.app, { pauseId, ...this.#query });
     return items.find((one) => one.pauseId === pauseId);
   }
 
   /** Every open pause of this bot's whose card is `externalRef`: a reply answers it only when it is one. */
   async cardsAt(externalRef: string): Promise<readonly ChannelPause[]> {
-    const { items } = await findChannelPauses(this.app, {
-      externalRef,
-      channel: this.scope.channel,
-    });
+    const { items } = await findChannelPauses(this.app, { externalRef, ...this.#query });
     return items.filter(
       (one) =>
         one.status === PauseStatus.Pending &&
@@ -52,6 +55,13 @@ export class PauseFinder {
     // a click with no chat or message spells "undefined:…", which no card's reference does
     const ref = `${String(click.chatId)}:${String(click.messageId)}`;
     return this.#isInScope(pause) && pause.externalRef === ref;
+  }
+
+  /** The channel, and whose pauses: the tenant's, every tenant's, else those of an application that has one. */
+  get #query(): Pick<ChannelPauseQuery, "channel" | "tenantId" | "allTenants"> {
+    const { channel, tenantId, allTenants } = this.scope;
+    if (tenantId !== undefined) return { channel, tenantId };
+    return allTenants === true ? { channel, allTenants } : { channel };
   }
 
   /** A lookup is not trusted to have filtered. */

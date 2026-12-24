@@ -17,6 +17,7 @@ const MAX_TEXT = 4096;
  */
 export class PersonTeller {
   readonly #toasted = new BoundedMap<null>(TOASTED_LIMIT);
+  readonly #delayed = new BoundedMap<null>(TOASTED_LIMIT);
   readonly #telling = new InFlight();
 
   constructor(
@@ -36,9 +37,16 @@ export class PersonTeller {
   }
 
   /** Stops the button's spinner when the answer could not be recorded yet; once, however often it is tried again. */
-  clickDelayed(click: CallbackQuery): void {
-    if (!this.#toasted.has(click.id))
-      this.#toast(click, "Not recorded yet. It will be tried again.");
+  clickDelayed(click: CallbackQuery, text = "Not recorded yet. It will be tried again."): void {
+    if (!this.#toasted.has(click.id)) this.#toast(click, text);
+  }
+
+  /** Why the answer in a reply is not recorded yet, when there is more to say than that; once, however often it is tried again. */
+  replyDelayed(message: TextMessage, text: string | undefined): void {
+    const key = `${String(message.chatId)}:${String(message.messageId)}`;
+    if (text === undefined || this.#delayed.has(key)) return;
+    this.#delayed.set(key, null);
+    this.reply(message, text);
   }
 
   /** A message under the person's reply. */
