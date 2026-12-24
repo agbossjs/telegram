@@ -58,7 +58,7 @@ export function renderCard(subject: CardSubject, { status, isOpen }: CardState):
 
 const buttonOf = (pauseId: string, text: string, action: CallbackAction, key?: string) => ({
   text,
-  callback_data: encodeCallback({ action, pauseId, ...(key === undefined ? {} : { key }) }),
+  callback_data: encodeCallback({ action, pauseId, key }),
 });
 
 /** The buttons of `pauseId`'s card: Approve and Reject, but not for a missing input, which needs a value; then each choice on a row of its own. */

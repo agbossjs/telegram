@@ -30,14 +30,14 @@ export class TelegramChannelOptions {
   constructor(init: TelegramChannelInit = {}) {
     if (init.chatId !== undefined && !CHAT.test(init.chatId))
       throw new Error("TelegramChannelOptions: chatId is a number or @name");
+    this.choices = init.choices ?? [];
     const keys = new Set<string>();
-    for (const choice of init.choices ?? []) {
+    for (const choice of this.choices) {
       if (!isChoiceKey(choice.key) || keys.has(choice.key))
         throw new Error("TelegramChannelOptions: a choice key is unique, 1-35 of A-Za-z0-9_-");
       keys.add(choice.key);
     }
-    if (init.chatId !== undefined) this.chatId = init.chatId;
-    this.choices = init.choices ?? [];
+    this.chatId = init.chatId;
   }
 
   /**

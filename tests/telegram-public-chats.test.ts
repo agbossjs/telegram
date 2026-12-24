@@ -51,6 +51,14 @@ describe("a public chat is warned of at the start", () => {
     expect(one.logger.text).not.toContain("refund_desk");
   });
 
+  it("the default chat alone is asked for when no allowedChatIds are given", async () => {
+    const { world, one, start, codes, asked } = setup();
+    world.telegram.answerOnce("getChat", { id: DESK, type: "supergroup", username: "refund_desk" });
+    start(listing(one, String(DESK)));
+    await expect.poll(codes).toStrictEqual(["telegram.public-chat"]);
+    expect(asked()).toStrictEqual([String(DESK)]);
+  });
+
   it("by the poller too, whose stop ends the question", async () => {
     const { world, one, codes } = setup();
     world.telegram.answerOnce("getChat", { id: DESK, type: "supergroup", username: "refund_desk" });
