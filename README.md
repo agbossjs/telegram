@@ -180,7 +180,7 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 
 ### Can anybody in a group approve?
 
-Yes. A pause for a group, or for nobody in particular, is answered by whoever can act in the chat its card is in. **In a public group that is everybody who finds it**: they can join it, tap Approve, and the answer counts. The package does not ask Telegram who is a member or an administrator. Limit it in one of these ways:
+Yes. A pause for a group, or for nobody in particular, is answered by whoever can act in the chat its card is in. Everybody in that chat also reads the card with the pause's input, as far as the core did not mask it. Only people the pause names (or the target's `permitAnswer`) limit who answers, and that holds between tenants too: tenants whose cards go to one chat share the people who can answer. **In a public group that is everybody who finds it**: they can join it, tap Approve, and the answer counts. The package does not ask Telegram who is a member or an administrator. Limit it in one of these ways:
 
 - **Named people:** assign their numeric user ids (`["123456789"]`) and no group. The card goes to the private chat of the first, and only the people named can answer.
 - **A private group:** one with no public name. It is as closed as its invite link: whoever has the link can join, and whoever is in it may answer.
