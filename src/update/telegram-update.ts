@@ -1,4 +1,5 @@
 import { integerOf, isRecord, textOf } from "./records.js";
+import { typedTextOf } from "./typed-text.js";
 
 /** A button click, as far as the transport needs it. */
 export interface CallbackQuery {
@@ -15,6 +16,7 @@ export interface TextMessage {
   readonly fromId: number;
   readonly chatId: number;
   readonly messageId: number;
+  /** What the person typed: no quote, no code block, no leading mention of the bot. */
   readonly text: string;
   /** Sent on behalf of a chat (an anonymous administrator): `fromId` is a stand-in of Telegram's, no person. */
   readonly isOnBehalfOfChat: boolean;
@@ -55,7 +57,7 @@ function messageOf(raw: unknown): TextMessage | undefined {
   const fromId = personIdOf(raw.from, raw.sender_chat !== undefined);
   const chatId = integerOf(raw.chat.id);
   const messageId = integerOf(raw.message_id);
-  const text = textOf(raw.text);
+  const text = typedTextOf(raw);
   if (fromId === undefined || chatId === undefined || messageId === undefined || text === undefined)
     return undefined;
   const replied = isRecord(raw.reply_to_message)

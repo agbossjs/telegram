@@ -85,7 +85,10 @@ describe("what a click is checked against, in order", () => {
     await send(approve(1, PAUSE_A));
     expect(world.board.listings[0]).toStrictEqual({ pauseId: PAUSE_A, channel: CHANNEL });
     await send(approve(2, PAUSE_A));
-    expect(toasts(world)).toStrictEqual(["Recorded.", "This request is already answered."]);
+    expect(toasts(world)).toStrictEqual([
+      "Recorded.",
+      "This request was already answered. This click or reply changed nothing.",
+    ]);
   });
 
   it("a card whose pause is closed records nothing, by its button or by a reply, and the tap is told so", async () => {
@@ -99,13 +102,15 @@ describe("what a click is checked against, in order", () => {
     expect(await send(approve(1, PAUSE_A))).toBe(200);
     expect(await send(reply({ updateId: 2, fromId: 1, text: "yes", replyTo: 101 }))).toBe(200);
     expect(world.board.answered).toStrictEqual([]);
-    expect(toasts(world)).toStrictEqual(["This request is already answered."]);
+    expect(toasts(world)).toStrictEqual([
+      "This request was already answered. This click or reply changed nothing.",
+    ]);
   });
 
   it.each([
     [
       "PauseError.Closed",
-      "This request is already answered.",
+      "This request was already answered. This click or reply changed nothing.",
       () =>
         new PauseError.Closed({
           pauseId: PAUSE_A,

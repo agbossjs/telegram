@@ -143,7 +143,7 @@ describe("only a person answers", () => {
   });
 });
 
-const ANSWERED = "This request is already answered.";
+const ANSWERED = "This request was already answered. This click or reply changed nothing.";
 const CLOSED = "This request is closed.";
 const UNREAD = "I could not read that as an answer.";
 const UNFIT = "This request does not take that answer.";

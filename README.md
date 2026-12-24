@@ -96,7 +96,7 @@ export const options = new TelegramChannelOptions({ chatId: "@refund_desk", choi
 
 ## How do answers come back from Telegram?
 
-`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card is passed on as `app.enqueueResume({ pauseId, reply })` and read by the pause's `@ChannelInterpreter`. When the pause names assignees, only one of them may answer it (the core compares Telegram's numeric user id, as text), unless the target's `permitAnswer` decides otherwise. A reply sent on behalf of a chat (an anonymous administrator) names no person, so it is never recorded.
+`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card is passed on as `app.enqueueResume({ pauseId, reply })` and read by the pause's `@ChannelInterpreter`. Only what the person typed is passed on: block quotes, code blocks and the mention of the bot the reply opens with are left out, a reply's quote is never read, and a forwarded message is never an answer. When nothing is left there is no answer, so write a value as plain text, not in a code block. When the pause names assignees, only one of them may answer it (the core compares Telegram's numeric user id, as text), unless the target's `permitAnswer` decides otherwise. A reply sent on behalf of a chat (an anonymous administrator) names no person, so it is never recorded.
 
 Give the webhook or the poller the application that `createApp` returned, not an object that wraps it. A pause is found by its card's exact reference with the core's `findChannelPauses`, which works on the instance; `app.listPauses` masks that reference by the application's PII policies, and a group's id reads like a phone number.
 
@@ -143,7 +143,7 @@ export function poll(app: TelegramApp) {
 
 ### How are duplicates and restarts handled?
 
-`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already answered says "This request is already answered."
+`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already answered says "This request was already answered. This click or reply changed nothing."
 
 An update whose answer could not be recorded (the store is down) is never confirmed. The poller asks for it again after 1, 2, 4, 8, 16 and then every 30 seconds, logs `telegram.update-held` each time, and tells a person who tapped a button "Not recorded yet. It will be tried again." The updates after it are handled meanwhile. Telegram itself keeps an unconfirmed update for 24 hours.
 

@@ -24,6 +24,7 @@ export const SHARDS = {
       "src/update/person-teller.ts",
       "src/update/inbound-report.ts",
       "src/update/telegram-update.ts",
+      "src/update/typed-text.ts",
       "src/support/error-code.ts",
     ],
     tests: [
@@ -35,6 +36,7 @@ export const SHARDS = {
       "tests/telegram-mount.test.ts",
       "tests/telegram-inbound-report.test.ts",
       "tests/update-parse.test.ts",
+      "tests/typed-text.test.ts",
       "tests/callback-data.test.ts",
       "tests/telegram-channel.contract.test.ts",
     ],
