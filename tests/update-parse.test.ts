@@ -27,7 +27,7 @@ describe("parseUpdate reads only what is there", () => {
         fromId: 7,
         chatId: 9,
         messageId: 4,
-        text: "hi",
+        said: { text: "hi" },
         isOnBehalfOfChat: false,
         replyToMessageId: 3,
       },
@@ -57,7 +57,13 @@ describe("parseUpdate reads only what is there", () => {
       parseUpdate({ update_id: 2, message: { ...message, reply_to_message: undefined } }),
     ).toStrictEqual({
       updateId: 2,
-      message: { fromId: 7, chatId: 9, messageId: 4, text: "hi", isOnBehalfOfChat: false },
+      message: {
+        fromId: 7,
+        chatId: 9,
+        messageId: 4,
+        said: { text: "hi" },
+        isOnBehalfOfChat: false,
+      },
     });
   });
 

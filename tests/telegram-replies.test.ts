@@ -59,6 +59,25 @@ describe("a threaded reply answers the pause whose card it replies to", () => {
     expect(one.logger.text).not.toContain("maybe?");
   });
 
+  it.each([
+    ["with a code block below it", "amount: 5000\nwrong, 50", "wrong, 50", "send the answer alone"],
+    ["in a code block", "amount: 5", "amount: 5", "as plain text, in the form the card shows"],
+  ])("a value %s is not recorded, and the person is told how to write it", async (...row) => {
+    const [, text, code, how] = row;
+    const { world, send } = setup();
+    const update = reply({ updateId: 1, fromId: 1001, text, replyTo: 101 });
+    const entities = [{ type: "pre", offset: text.indexOf(code), length: code.length }];
+    Object.assign(update.message as object, { entities });
+    expect(await send(update)).toBe(200);
+    expect(await send(update)).toBe(200);
+    expect(world.board.seen).toStrictEqual([]);
+    const [told, ...more] = world.telegram.callsOf("sendMessage");
+    expect(told?.params).toMatchObject({ chat_id: "100", reply_parameters: { message_id: 501 } });
+    expect(told?.params.text).toContain("Nothing was recorded, because");
+    expect(told?.params.text).toContain(how);
+    expect(more).toStrictEqual([]);
+  });
+
   it("a reply to a card whose pause closed meanwhile is no answer", async () => {
     const { world, send } = setup();
     await send(reply({ updateId: 1, fromId: 1001, text: "yes", replyTo: 101 }));

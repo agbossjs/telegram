@@ -1,5 +1,5 @@
 import { integerOf, isRecord, textOf } from "./records.js";
-import { typedTextOf } from "./typed-text.js";
+import { typedReplyOf, type TypedReply } from "./typed-text.js";
 
 /** A button click, as far as the transport needs it. */
 export interface CallbackQuery {
@@ -16,8 +16,8 @@ export interface TextMessage {
   readonly fromId: number;
   readonly chatId: number;
   readonly messageId: number;
-  /** What the person typed: no quote, no code block, no leading mention of the bot. */
-  readonly text: string;
+  /** What the person typed: words that answer, or why they do not. */
+  readonly said: TypedReply;
   /** Sent on behalf of a chat (an anonymous administrator): `fromId` is a stand-in of Telegram's, no person. */
   readonly isOnBehalfOfChat: boolean;
   /** The message it answers (a threaded reply); absent for a message that answers none. */
@@ -57,8 +57,8 @@ function messageOf(raw: unknown): TextMessage | undefined {
   const fromId = personIdOf(raw.from, raw.sender_chat !== undefined);
   const chatId = integerOf(raw.chat.id);
   const messageId = integerOf(raw.message_id);
-  const text = typedTextOf(raw);
-  if (fromId === undefined || chatId === undefined || messageId === undefined || text === undefined)
+  const said = typedReplyOf(raw);
+  if (fromId === undefined || chatId === undefined || messageId === undefined || said === undefined)
     return undefined;
   const replied = isRecord(raw.reply_to_message)
     ? integerOf(raw.reply_to_message.message_id)
@@ -67,7 +67,7 @@ function messageOf(raw: unknown): TextMessage | undefined {
     fromId,
     chatId,
     messageId,
-    text,
+    said,
     isOnBehalfOfChat: raw.sender_chat !== undefined,
     ...(replied === undefined ? {} : { replyToMessageId: replied }),
   };

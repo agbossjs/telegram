@@ -19,7 +19,15 @@ const message = (text: string, extra: object = {}) => ({
   ...extra,
 });
 /** The answer the message carries; `undefined`: it is none. */
-const answerOf = (raw: object) => parseUpdate({ update_id: 1, message: raw })?.message?.text;
+const answerOf = (raw: object) => {
+  const said = parseUpdate({ update_id: 1, message: raw })?.message?.said;
+  return said !== undefined && "text" in said ? said.text : undefined;
+};
+/** Why the message's words are no answer. */
+const unusable = (raw: object) => {
+  const said = parseUpdate({ update_id: 1, message: raw })?.message?.said;
+  return said !== undefined && "unusable" in said ? said.unusable : undefined;
+};
 /** `text` with an entity of `type` over each of `parts`. */
 const marked = (text: string, ...parts: [type: string, part: string][]) =>
   message(text, {
@@ -39,19 +47,40 @@ describe("only what the person typed is an answer", () => {
   it.each(["blockquote", "expandable_blockquote", "pre"])("a %s is left out", (type) => {
     const cited = marked("amount: 12\nwhy so much?", [type, "amount: 12"]);
     expect(answerOf(cited)).toBe("why so much?");
-    expect(answerOf(marked("why?\namount: 12", [type, "amount: 12"]))).toBe("why?");
     expect(answerOf(marked("amount: 12", [type, "amount: 12"]))).toBeUndefined();
   });
 
   it("several, and one inside another, after an emoji (Telegram counts in UTF-16)", () => {
-    const text = "\u{1F600} a\nquote code more\nb\nlast";
+    const text = "\u{1F600} quote code more\nlast\nten";
     const cited = marked(
       text,
       ["blockquote", "last"],
-      ["blockquote", "quote code more"],
+      ["blockquote", "\u{1F600} quote code more"],
       ["pre", "code"],
     );
-    expect(answerOf(cited)?.split(/\s+/u)).toStrictEqual(["\u{1F600}", "a", "b"]);
+    expect(answerOf(cited)).toBe("ten");
+  });
+
+  it.each([
+    ["a quote", marked("5000\nor 50?", ["blockquote", "or 50?"])],
+    ["a folded quote", marked("5000\nor 50?", ["expandable_blockquote", "or 50?"])],
+    ["a code block", marked("amount: 5000\nwrong, 50", ["pre", "wrong, 50"])],
+    [
+      "a quote between two answers",
+      marked("a?\n5\nb?\n6", ["blockquote", "a?"], ["blockquote", "b?"]),
+    ],
+    ["a quote after the mention", marked("@AgbossBot 5\nor 6?", ["blockquote", "or 6?"])],
+  ])("with %s below an answer there is none", (_name, raw) => {
+    expect(unusable(raw)).toBe("more-below");
+  });
+
+  it("a value in a code block is known for one; a quote or an empty block is nothing", () => {
+    expect(unusable(marked("amount: 5", ["pre", "amount: 5"]))).toBe("only-code");
+    expect(unusable(marked("@AgbossBot\n5", ["pre", "5"]))).toBe("only-code");
+    expect(unusable(marked("a?\n5", ["blockquote", "a?"], ["pre", "5"]))).toBe("only-code");
+    for (const raw of [marked("a?", ["blockquote", "a?"]), marked(" \n", ["pre", " "])])
+      expect(parseUpdate({ update_id: 1, message: raw })?.message).toBeUndefined();
+    expect(answerOf(marked("a?\n@AgbossBot\n5", ["blockquote", "a?"]))).toBe("5");
   });
 
   it("any other mark-up stays, and a malformed entity cuts nothing", () => {

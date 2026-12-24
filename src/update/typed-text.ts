@@ -11,24 +11,40 @@ const NOT_TYPED = [
   "is_automatic_forward",
   "via_bot",
 ];
+const CODE = "pre";
 /** The marked parts that cite: a quote, and a code block, which is how a copied answer line looks. */
-const CITED = new Set<unknown>(["blockquote", "expandable_blockquote", "pre"]);
+const CITED = new Set<unknown>(["blockquote", "expandable_blockquote", CODE]);
 const STRUCK = new Set<unknown>(["strikethrough"]);
 
 /**
- * What the sender typed in a message. A card shows a line that would answer it, so a person who quotes it and asks "why
- * so much?" must not be read as having answered with the quoted line: block quotes, code blocks and the leading mention
- * of the bot are left out, and struck out words are marked. The quote of a reply is a field of its own (`quote`), which is never read. `undefined`:
- * nothing typed is left, or the message is forwarded.
+ * Why a reply cannot be taken: `more-below`, a quote or a code block stands below its words and may take them back;
+ * `only-code`, all there is stands in a code block.
  */
-export function typedTextOf(message: Message): string | undefined {
+export type UnusableReply = "more-below" | "only-code";
+
+/** What a person typed: words that answer, or why they are no answer. */
+export type TypedReply = { readonly text: string } | { readonly unusable: UnusableReply };
+
+/**
+ * What the sender typed in a message. A card shows a line that would answer it, so a person who quotes it and asks "why
+ * so much?" must not be read as having answered with the quoted line: the block quotes and code blocks above the words
+ * and the leading mention of the bot are left out, and struck out words are marked. The quote of a reply is a field of its
+ * own (`quote`), which is never read. `undefined`: nothing typed is left, or the message is forwarded.
+ */
+export function typedReplyOf(message: Message): TypedReply | undefined {
   const text = textOf(message.text);
   if (text === undefined || NOT_TYPED.some((name) => message[name] !== undefined)) return undefined;
-  const typed = withoutMention(withoutCited(text, message.entities).trim(), botNameOf(message));
-  return typed === "" ? undefined : typed;
+  const botName = botNameOf(message);
+  const wordsOf = (parts: readonly string[]): string =>
+    withoutMention(parts.join("\n").trim(), botName);
+  const { above, below, hasCode } = splitCited(text, message.entities);
+  const typed = wordsOf([...above, below]);
+  if (typed === "") return hasCode ? { unusable: "only-code" } : undefined;
+  return wordsOf(above) === "" ? { text: typed } : { unusable: "more-below" };
 }
 
 interface Span {
+  readonly type: unknown;
   readonly start: number;
   readonly end: number;
 }
@@ -41,24 +57,41 @@ function partsOf(types: ReadonlySet<unknown>, entities: unknown): readonly Span[
       if (!isRecord(one) || !types.has(one.type)) return [];
       const start = integerOf(one.offset);
       const length = integerOf(one.length);
-      return start === undefined || length === undefined ? [] : [{ start, end: start + length }];
+      return start === undefined || length === undefined
+        ? []
+        : [{ type: one.type, start, end: start + length }];
     })
     .sort((a, b) => a.start - b.start);
 }
 
-function withoutCited(text: string, entities: unknown): string {
+/** The text without what is cited: the parts `above` the last thing cited, and what is `below` it. */
+interface Split {
+  readonly above: readonly string[];
+  readonly below: string;
+  /** Something stands in a code block. */
+  readonly hasCode: boolean;
+}
+
+function splitCited(text: string, entities: unknown): Split {
   const struck = partsOf(STRUCK, entities);
-  const kept: string[] = [];
+  const cited = partsOf(CITED, entities);
+  const above: string[] = [];
   let from = 0;
-  for (const { start, end } of partsOf(CITED, entities)) {
-    if (start > from) kept.push(marked(text, { start: from, end: start }, struck));
+  for (const { start, end } of cited) {
+    if (start > from) above.push(marked(text, { start: from, end: start }, struck));
     from = Math.max(from, end);
   }
-  return [...kept, marked(text, { start: from, end: text.length }, struck)].join("\n");
+  return {
+    above,
+    below: marked(text, { start: from, end: text.length }, struck),
+    hasCode: cited.some(
+      ({ type, start, end }) => type === CODE && text.slice(start, end).trim() !== "",
+    ),
+  };
 }
 
 /** The part of the text with a `~` around each struck out word: Telegram takes the marks out, and a value struck out is no answer. */
-function marked(text: string, part: Span, struck: readonly Span[]): string {
+function marked(text: string, part: Pick<Span, "start" | "end">, struck: readonly Span[]): string {
   let out = "";
   let from = part.start;
   for (const one of struck) {

@@ -6,7 +6,7 @@ import type { CallbackData } from "../codec/callback-data.js";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { TelegramLog } from "../support/telegram-log.js";
 import { recordAnswer } from "./answer-recorder.js";
-import { GONE } from "./answer-refusal.js";
+import { GONE, NOT_USABLE } from "./answer-refusal.js";
 import { BoundedMap } from "./bounded-map.js";
 import { NotPossibleNowError } from "./not-possible-now-error.js";
 import { PauseFinder, type PauseScope } from "./pause-finder.js";
@@ -161,8 +161,13 @@ export class TelegramUpdateHandler {
       this.#person.reply(message, AMBIGUOUS);
       return UpdateStatus.Ignored;
     }
+    const { said } = message;
+    if ("unusable" in said) {
+      this.#person.reply(message, NOT_USABLE[said.unusable]);
+      return UpdateStatus.Ignored;
+    }
     try {
-      const refusal = await recordAnswer(this.app, pause, { reply: message.text }, message, trace);
+      const refusal = await recordAnswer(this.app, pause, { reply: said.text }, message, trace);
       if (refusal === undefined) return UpdateStatus.Applied;
       this.#person.reply(message, refusal.text);
       return refusal.status;

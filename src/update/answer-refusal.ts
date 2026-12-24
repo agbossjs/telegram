@@ -5,6 +5,7 @@ import {
   type ChannelRefusal,
 } from "@agboss/core/channel-transport";
 import { NotPossibleNowError } from "./not-possible-now-error.js";
+import type { UnusableReply } from "./typed-text.js";
 import { UpdateStatus } from "./update-status.js";
 
 /** An answer that was not recorded and never will be, however often it is delivered: how it ends, and what the person is told. */
@@ -17,6 +18,14 @@ export interface AnswerRefusal {
 export const GONE: AnswerRefusal = {
   status: UpdateStatus.Settled,
   text: "This button is not valid any more.",
+};
+
+/** What the person is told of a reply that cannot be taken as it is written. */
+export const NOT_USABLE: Readonly<Record<UnusableReply, string>> = {
+  "more-below":
+    "Nothing was recorded, because your message has more than the answer. Please send the answer alone, with no quote and no code block below it.",
+  "only-code":
+    "Nothing was recorded, because I do not read code blocks. Please send your answer as plain text, in the form the card shows, for example: amount: 12",
 };
 
 type RefusedForGood = Exclude<ChannelRefusalReason, ChannelRefusalReason.NotPossibleNow>;
