@@ -61,6 +61,23 @@ describe("only what the person typed is an answer", () => {
       expect(answerOf(message("ten", { entities }))).toBe("ten");
   });
 
+  it("struck out words are marked, so that a value nobody means is not the answer", () => {
+    expect(answerOf(marked("ORD-17", ["strikethrough", "ORD-17"]))).toBe("~ORD-17~");
+    expect(answerOf(marked("pay ORD-16 ORD-17", ["strikethrough", "ORD-16"]))).toBe(
+      "pay ~ORD-16~ ORD-17",
+    );
+    expect(
+      answerOf(
+        marked(
+          "quote no, yes",
+          ["strikethrough", "yes"],
+          ["blockquote", "quote "],
+          ["strikethrough", "quote no"],
+        ),
+      ),
+    ).toBe("~no~, ~yes~");
+  });
+
   it("blank text is no answer", () => {
     expect(answerOf(message(" \n "))).toBeUndefined();
   });
