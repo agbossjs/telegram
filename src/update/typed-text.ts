@@ -78,7 +78,7 @@ function splitCited(text: string, entities: unknown): Split {
   const above: string[] = [];
   let from = 0;
   for (const { start, end } of cited) {
-    if (start > from) above.push(marked(text, { start: from, end: start }, struck));
+    above.push(marked(text, { start: from, end: start }, struck));
     from = Math.max(from, end);
   }
   return {
@@ -112,6 +112,8 @@ function botNameOf({ reply_to_message: card }: Message): string | undefined {
 
 function withoutMention(text: string, botName: string | undefined): string {
   const [mention, name] = /^@(\w+)[,:]?\s*/u.exec(text) ?? [];
-  if (mention === undefined || name?.toLowerCase() !== botName?.toLowerCase()) return text;
-  return text.slice(mention.length);
+  if (mention === undefined) return text;
+  // Stryker disable next-line OptionalChaining: /^@(\w+)/ always captures name when mention is defined
+  const given = name?.toLowerCase();
+  return given === botName?.toLowerCase() ? text.slice(mention.length) : text;
 }

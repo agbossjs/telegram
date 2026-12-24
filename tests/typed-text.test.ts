@@ -64,7 +64,10 @@ describe("only what the person typed is an answer", () => {
   it("keeps a newline between non-cited parts and ignores leading/nested cited or empty pre blocks", () => {
     expect(answerOf(marked("@AgbossBotq5", ["blockquote", "q"]))).toBe("5");
     expect(answerOf(marked("qhi", ["blockquote", "q"]))).toBe("hi");
-    expect(answerOf(marked("q   ", ["blockquote", "q"], ["pre", "   "]))).toBeUndefined();
+    expect(
+      parseUpdate({ update_id: 1, message: marked("q   ", ["blockquote", "q"], ["pre", "   "]) })
+        ?.message,
+    ).toBeUndefined();
     expect(answerOf(marked("q ok", ["blockquote", "q"], ["strikethrough", "q"]))).toBe("ok");
     expect(answerOf(marked("ok", ["blockquote", ""], ["strikethrough", "ok"]))).toBe("~ok~");
     expect(answerOf(marked("a\n \n5", ["blockquote", "a"], ["blockquote", " "]))).toBe("5");
@@ -97,6 +100,17 @@ describe("only what the person typed is an answer", () => {
     expect(answerOf(marked("ten", ["code", "ten"]))).toBe("ten");
     for (const entities of ["x", [5], [{ type: "pre", offset: 0 }], [{ type: "pre", length: 3 }]])
       expect(answerOf(message("ten", { entities }))).toBe("ten");
+    for (const entities of [
+      [
+        { type: "blockquote", offset: 0, length: 1 },
+        { type: "blockquote", offset: 2 },
+      ],
+      [
+        { type: "blockquote", offset: 0, length: 1 },
+        { type: "blockquote", length: 1 },
+      ],
+    ])
+      expect(answerOf(message("a b", { entities }))).toBe("b");
   });
 
   it("struck out words are marked, so that a value nobody means is not the answer", () => {
@@ -160,5 +174,6 @@ describe("the leading mention of the bot", () => {
       expect(answerOf(message(text))).toBe(text);
     const person = { ...card, from: { id: 5, is_bot: false, username: "Ann" } };
     expect(answerOf(message("@Ann ten", { reply_to_message: person }))).toBe("@Ann ten");
+    expect(answerOf(message("ten", { reply_to_message: person }))).toBe("ten");
   });
 });

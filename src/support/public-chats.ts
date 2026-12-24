@@ -19,7 +19,7 @@ function defaultChatOf(app: TelegramApp): string | undefined {
   try {
     return app.resolve(TelegramChannelOptions).chatId;
   } catch {
-    return undefined;
+    // no options listed, or the channel makes its own
   }
 }
 
@@ -36,12 +36,15 @@ export class PublicChats {
   constructor(
     app: TelegramApp,
     private readonly log: TelegramLog,
+    // Stryker disable next-line ArrayDeclaration: String("Stryker was here") does not start with "-", so isGroup drops it
     allowedChatIds: readonly number[] = [],
   ) {
     this.#client = app.resolve(TelegramApiClient);
     const chat = defaultChatOf(app);
     if (chat?.startsWith("@") === true) this.#warn();
-    const groups = new Set([...(chat === undefined ? [] : [chat]), ...allowedChatIds.map(String)]);
+    const groups = new Set<string>();
+    if (chat !== undefined) groups.add(chat);
+    for (const id of allowedChatIds) groups.add(String(id));
     this.#asked = Promise.all([...groups].filter(isGroup).map((one) => this.#ask(one)));
   }
 

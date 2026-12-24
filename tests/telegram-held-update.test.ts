@@ -270,6 +270,24 @@ describe("one update that always fails does not stop the bot: it is given up onc
     expect(told()).toStrictEqual([UNCONFIRMED]);
     expect(world.telegram.sent[0]?.params.reply_parameters).toMatchObject({ message_id: 501 });
   });
+
+  it("a failing reply is given up at its next failure once another answer succeeded and a full batch waits behind it", async () => {
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:300" });
+    failFor(STRANGER);
+    world.telegram.enqueue(reply({ updateId: 1, fromId: STRANGER, text: "yes", replyTo: 300 }));
+    world.telegram.enqueue(approve(2, PAUSE_C));
+    chat(3, 98);
+    world.telegram.enqueue(approve(101, PAUSE_B));
+    const { handle } = poll();
+    await turn();
+    expect(answered()).toStrictEqual([PAUSE_C]);
+    expect(told()).toStrictEqual([]);
+    await pass(1);
+    expect(answered()).toStrictEqual([PAUSE_C, PAUSE_B]);
+    expect(told()).toStrictEqual([UNCONFIRMED]);
+    expect(world.telegram.sent[0]?.params.reply_parameters).toMatchObject({ message_id: 501 });
+    await handle.stop();
+  });
 });
 
 describe("while the store as a whole is down nothing is dropped", () => {

@@ -2,11 +2,18 @@
  * A review for a Telegram group, on a real application: whoever answers in that chat is of the group, for Telegram says where
  * the tap or the reply came from; nobody else is, whatever they say.
  */
-import { Channel, Injectable, PauseKind, PauseStatus, type PauseAssignee } from "@agboss/core";
+import {
+  Channel,
+  Injectable,
+  PauseError,
+  PauseKind,
+  PauseStatus,
+  type PauseAssignee,
+} from "@agboss/core";
 import { findChannelPauses } from "@agboss/core/channel-transport";
 import { testWith, type TestApp } from "@agboss/core/testing";
 import { days } from "@agboss/core/units";
-import { beforeEach, describe, expect } from "vitest";
+import { beforeEach, describe, expect, vi } from "vitest";
 import {
   TelegramApiClient,
   TelegramChannel,
@@ -214,4 +221,25 @@ describe("the tenants a bot serves", () => {
     expect(Object.isFrozen(calls[0]?.actor)).toBe(false);
     expect(calls[1]?.actor).toStrictEqual({ id: "1001" });
   });
+
+  for (const group of ["undefined", "Stryker was here"]) {
+    test(`recordAnswer without chatId never verifies membership in ${group}`, async ({ app }) => {
+      const { recordAnswer } = await import("../src/update/answer-recorder.js");
+      const chatOf = vi
+        .spyOn(TelegramChannelOptions.prototype, "chatOf")
+        .mockReturnValueOnce(String(DEFAULT_CHAT));
+      try {
+        expect(await askReview(app, [{ group }])).toBe("paused");
+      } finally {
+        chatOf.mockRestore();
+      }
+      const query = { channel: CHANNEL, allTenants: true } as const;
+      const pause = (await findChannelPauses(app, query)).items[0];
+      expect(pause).toBeDefined();
+      if (pause === undefined) return;
+      await expect(
+        recordAnswer(app, pause, { decision: { approved: true } }, { fromId: ANN }, undefined),
+      ).rejects.toThrow(PauseError.PermissionDenied);
+    });
+  }
 });

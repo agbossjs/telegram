@@ -270,6 +270,26 @@ describe("the webhook asks Telegram for such an answer again", () => {
     );
   });
 
+  it("FailedAnswers keeps the first failure in insertion order when the map is full", async () => {
+    const { FailedAnswers } = await import("../src/update/failed-answers.js");
+    const { NotPossibleNowError } = await import("../src/update/not-possible-now-error.js");
+    const { TelegramLog } = await import("../src/support/telegram-log.js");
+    const one = world.instance();
+    const failed = new FailedAnswers(world.clock, new TelegramLog(one.logger, world.clock), () =>
+      Promise.resolve(false),
+    );
+    const quiet = { ended: () => undefined, delayed: () => undefined };
+    const fail = () => Promise.reject(otherBuilds());
+    for (let id = 0; id < 10_000; id += 1)
+      await failed.settle(id, fail, quiet).catch(() => undefined);
+    await world.clock.advance(seconds(100));
+    await expect(failed.settle(0, fail, quiet)).rejects.toThrow(NotPossibleNowError);
+    await world.clock.advance(seconds(100));
+    await expect(failed.settle(10_000, fail, quiet)).rejects.toThrow(NotPossibleNowError);
+    await world.clock.advance(seconds(101));
+    await expect(failed.settle(0, fail, quiet)).rejects.toThrow(NotPossibleNowError);
+  });
+
   it("PauseFinder filters careless lookups and separates pauses opened between queries", async () => {
     const { PauseFinder } = await import("../src/update/pause-finder.js");
     const { PauseStatus } = await import("@agboss/core");

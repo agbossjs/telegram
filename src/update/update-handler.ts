@@ -82,6 +82,7 @@ export class TelegramUpdateHandler {
   async #isStoreUp(): Promise<boolean> {
     return this.#pauses.named(NO_PAUSE).then(
       () => true,
+      // Stryker disable next-line ArrowFunction: sole caller #failed.isKept negates the result, so !undefined === !false
       () => false,
     );
   }
