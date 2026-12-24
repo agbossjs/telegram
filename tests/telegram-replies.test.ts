@@ -67,7 +67,7 @@ describe("a threaded reply answers the pause whose card it replies to", () => {
     const { world, send } = setup();
     const update = reply({ updateId: 1, fromId: 1001, text, replyTo: 101 });
     const entities = [{ type: "pre", offset: text.indexOf(code), length: code.length }];
-    Object.assign(update.message as object, { entities });
+    Object.assign(update.message, { entities });
     expect(await send(update)).toBe(200);
     expect(await send(update)).toBe(200);
     expect(world.board.seen).toStrictEqual([]);
