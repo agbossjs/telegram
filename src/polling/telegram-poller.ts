@@ -16,12 +16,12 @@ const ALLOWED_UPDATES = ["callback_query", "message"];
  * `getUpdates` carries `offset = update_id + 1`, which is what confirms it at Telegram. The offset lives at Telegram
  * (updates unconfirmed for 24 h are served again), so a restart or a new leader neither loses nor needs to remember
  * anything — and an update served twice is harmless: the pause it answered is closed, and the handler says so. An update
- * that fails is never confirmed: it is asked for again after a growing wait, for as long as it fails.
+ * that fails is not confirmed: it is asked for again after a growing wait, until `UpdateBatch` gives it up.
  */
 export class TelegramPoller {
   readonly #stop = new AbortController();
   #running: Promise<void> | undefined;
-  /** How many polls in a row left an update unconfirmed. */
+  /** How many polls in a row were held up by an update that failed. */
   #heldPolls = 0;
 
   constructor(
