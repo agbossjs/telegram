@@ -6,7 +6,7 @@ import type { CallbackData } from "../codec/callback-data.js";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { TelegramLog } from "../support/telegram-log.js";
 import { recordAnswer } from "./answer-recorder.js";
-import { GONE, NOT_USABLE, UNCONFIRMED } from "./answer-refusal.js";
+import { CLOSED, GONE, NOT_USABLE, UNCONFIRMED } from "./answer-refusal.js";
 import { BoundedMap } from "./bounded-map.js";
 import { FailedAnswers } from "./failed-answers.js";
 import { PauseFinder, type PauseScope } from "./pause-finder.js";
@@ -166,8 +166,14 @@ export class TelegramUpdateHandler {
 
   async #take(message: TextMessage, trace?: W3CTraceContext): Promise<UpdateStatus> {
     const ref = `${String(message.chatId)}:${String(message.replyToMessageId)}`;
-    const [pause, ...others] = await this.#pauses.cardsAt(ref);
-    if (pause === undefined) return UpdateStatus.Ignored;
+    const { open, closed } = await this.#pauses.cardsAt(ref);
+    const [pause, ...others] = open;
+    const late = closed.at(-1);
+    if (pause === undefined) {
+      if (late === undefined) return UpdateStatus.Ignored; // no card of ours: other people's talk
+      this.#person.late(message, late.pauseId);
+      return CLOSED.status;
+    }
     if (message.isOnBehalfOfChat) {
       this.#person.reply(message, NOBODY);
       return UpdateStatus.Refused;

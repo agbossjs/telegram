@@ -73,9 +73,9 @@ export class FakeBoard {
     }
     const found = [...this.#open.values()].filter(
       (one) =>
-        (query.pauseId === undefined
+        (query.pauseId === undefined && query.anyStatus !== true
           ? (one.status ?? PauseStatus.Pending) === PauseStatus.Pending
-          : one.pauseId === query.pauseId) &&
+          : query.pauseId === undefined || one.pauseId === query.pauseId) &&
         channelOf(one) === query.channel &&
         (query.externalRef === undefined || one.externalRef === query.externalRef),
     );

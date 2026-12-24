@@ -27,6 +27,12 @@ export interface PauseScope {
 export const isTenantNamed = ({ tenantId, allTenants }: PauseScope): boolean =>
   tenantId !== undefined || allTenants === true;
 
+/** The pauses of one card. */
+export interface CardPauses {
+  readonly open: readonly ChannelPause[];
+  readonly closed: readonly ChannelPause[];
+}
+
 /**
  * Finds the pause an update answers, and tells whether it is one this bot may answer. It reads a pause's card reference as
  * `send` returned it: `app.listPauses` shows a masked one, which may equal no message.
@@ -43,15 +49,16 @@ export class PauseFinder {
     return items.find((one) => one.pauseId === pauseId);
   }
 
-  /** Every open pause of this bot's whose card is `externalRef`: a reply answers it only when it is one. */
-  async cardsAt(externalRef: string): Promise<readonly ChannelPause[]> {
-    const { items } = await findChannelPauses(this.app, { externalRef, ...this.#query });
-    return items.filter(
-      (one) =>
-        one.status === PauseStatus.Pending &&
-        one.externalRef === externalRef &&
-        this.#isInScope(one),
-    );
+  /**
+   * Every pause of this bot's whose card is `externalRef`, one lookup for both: a reply answers the open one only when it is one,
+   * and with none open it is a late answer to the closed.
+   */
+  async cardsAt(externalRef: string): Promise<CardPauses> {
+    const query = { externalRef, anyStatus: true, ...this.#query } as const;
+    const { items } = await findChannelPauses(this.app, query);
+    const found = items.filter((one) => one.externalRef === externalRef && this.#isInScope(one));
+    const isOpen = (one: ChannelPause) => one.status === PauseStatus.Pending;
+    return { open: found.filter(isOpen), closed: found.filter((one) => !isOpen(one)) };
   }
 
   /** The click came from the card this pause was posted as, by this bot, for the tenant it serves. */

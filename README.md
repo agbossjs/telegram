@@ -172,6 +172,7 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 - **Wrong card:** a tap whose chat and message are not the pause's `externalRef` is refused as "This button is not valid."
 - **Refused person:** the pause is assigned to somebody else, or its `permitAnswer` or respondent rule says no; the person is told, Telegram is acknowledged, and nothing is recorded.
 - **One bot, one channel:** `channel`, which each listener and poller requires, is the name of the `@Channel` whose cards that bot posts. Only pauses asked through it are answered; with several bots, start one listener or poller for each. Telegram counts the messages of a private chat per bot, so the cards of two bots can have the same chat and message number.
+- **A late reply:** somebody who replies to the card itself after its request closed is told "This request is closed.", once for a person and a request. Other talk in the chat gets no word.
 - **More than one match:** a reply that fits more than one open pause answers none, and the person is told to use the buttons.
 - **Limits you can set:** `allowedChatIds` counts only taps and replies from those chats.
 - **Tenants:** in an application with a `tenantContext`, give the webhook and the poller `tenantId` (only pauses of that tenant are answered) or `allTenants: true` (the pause found says whose it is). With neither, both functions throw at the start (`[channel.tenant-not-named]`).
@@ -182,7 +183,7 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 Yes. A pause for a group, or for nobody in particular, is answered by whoever can act in the chat its card is in. **In a public group that is everybody who finds it**: they can join it, tap Approve, and the answer counts. The package does not ask Telegram who is a member or an administrator. Limit it in one of these ways:
 
 - **Named people:** assign their numeric user ids (`["123456789"]`) and no group. The card goes to the private chat of the first, and only the people named can answer.
-- **A private group:** one with no public name, which people join by an invitation. Whoever is in it may answer.
+- **A private group:** one with no public name. It is as closed as its invite link: whoever has the link can join, and whoever is in it may answer.
 - **A rule of your own:** the target's `permitAnswer` decides instead of the list.
 
 When the webhook or the poller starts, it looks at the chats it knows: the `chatId` of the application's `TelegramChannelOptions` and the groups in `allowedChatIds`. For each public one (`@name`, or a chat for which `getChat` gives a public name) it logs the warning `telegram.public-chat`, and it starts all the same. A group that only an `assign()` names is not known at the start: list your groups in `allowedChatIds`, and they are checked too. When Telegram does not say, the log has `telegram.chat-unchecked` at debug level.

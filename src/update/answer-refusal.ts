@@ -15,6 +15,12 @@ export const GONE: AnswerRefusal = {
   text: "This button is not valid any more.",
 };
 
+/** A reply to a card whose request closed before: how it closed is on the card. */
+export const CLOSED: AnswerRefusal = {
+  status: UpdateStatus.Settled,
+  text: "This request is closed.",
+};
+
 /** What the person is told of a reply that cannot be taken as it is written. */
 export const NOT_USABLE: Readonly<Record<UnusableReply, string>> = {
   "more-below":
@@ -37,8 +43,8 @@ const STATUS: Readonly<Record<RefusedForGood, AnswerRefusal["status"]>> = {
 
 /** What the person is told of each refusal the core gives for good. */
 const TEXT: Readonly<Record<RefusedForGood, string>> = {
-  [ChannelRefusalReason.Closed]: "This request is closed.",
-  [ChannelRefusalReason.UnknownPause]: "This request is closed.",
+  [ChannelRefusalReason.Closed]: CLOSED.text,
+  [ChannelRefusalReason.UnknownPause]: CLOSED.text,
   [ChannelRefusalReason.WrongPerson]: "You may not answer this request.",
   [ChannelRefusalReason.InvalidValue]: "This request does not take that answer.",
   [ChannelRefusalReason.NotUnderstood]: "I could not read that as an answer.",

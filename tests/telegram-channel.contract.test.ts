@@ -40,7 +40,7 @@ const ELSEWHERE = { chatId: 555, messageId: 9_999 };
 channelTransportContract({
   name: "Telegram",
   secretHeader: "X-Telegram-Bot-Api-Secret-Token",
-  harness: async ({ app, clock, channel: name }) => {
+  harness: async ({ app, clock, channel: name, isTenantNamed }) => {
     const telegram = new FakeTelegram();
     const limits = new FakeRateLimits(clock);
     // the core finds a pause by the application instance, so the fake one itself is given; the bot's client is added to it
@@ -52,7 +52,7 @@ channelTransportContract({
     const transport: TelegramApp = Object.assign(app, { resolve: one.app.resolve });
     const options = new TelegramChannelOptions({ chatId: String(CHAT) });
     const channel = new TelegramChannel(one.client, new TelegramNoticeMemory(), options);
-    const scope = { channel: name, allTenants: true } as const;
+    const scope = { channel: name, ...(isTenantNamed ? ({ allTenants: true } as const) : {}) };
     const listener = telegramWebhookListener(transport, { secretToken: SECRET, ...scope });
     // the card the contract's pause is answered on, and the one a later send replaces
     const cards = new Map<string, number>();

@@ -4,6 +4,7 @@ import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import { codeOf } from "../support/error-code.js";
 import { InFlight } from "../support/in-flight.js";
 import type { TelegramLog } from "../support/telegram-log.js";
+import { CLOSED } from "./answer-refusal.js";
 import { BoundedMap } from "./bounded-map.js";
 import type { ToldPerson } from "./failed-answers.js";
 import type { CallbackQuery, TextMessage } from "./telegram-update.js";
@@ -72,6 +73,12 @@ export class PersonTeller {
   /** A message under the person's reply. */
   reply(message: TextMessage, text: string): void {
     this.#send(message.chatId, message.messageId, text);
+  }
+
+  /** That the request is closed, once for a person and a pause: whoever goes on replying to the card is only talking. */
+  late(message: TextMessage, pauseId: string): void {
+    if (this.#isFirst(`late:${pauseId}:${String(message.fromId)}`))
+      this.reply(message, CLOSED.text);
   }
 
   /** Resolves when everything said so far has been sent, or has failed. */
