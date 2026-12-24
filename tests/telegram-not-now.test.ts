@@ -37,7 +37,8 @@ afterEach(async () => {
   await Promise.all(running.splice(0).map((handle) => handle.stop()));
 });
 
-const otherBuilds = () => new ExecutionError.IncompatibleResume({ message: "another build" });
+const otherBuilds = () =>
+  new ExecutionError.IncompatibleResume({ message: "another build" } as never);
 /** This instance cannot take the answers to `PAUSE_A` until the returned function is called; how often it tried: `tries`. */
 function anotherBuildHasA() {
   const record = world.board.enqueueResume.bind(world.board);
