@@ -50,15 +50,21 @@ export class PauseFinder {
   }
 
   /**
-   * Every pause of this bot's whose card is `externalRef`, one lookup for both: a reply answers the open one only when it is one,
-   * and with none open it is a late answer to the closed.
+   * The pauses of this bot's whose card is `externalRef`: the open ones, and only with none open the closed ones, which a reply
+   * is a late answer to. Two lookups, since one page of both, oldest first, could end before the open one.
    */
   async cardsAt(externalRef: string): Promise<CardPauses> {
-    const query = { externalRef, anyStatus: true, ...this.#query } as const;
-    const { items } = await findChannelPauses(this.app, query);
-    const found = items.filter((one) => one.externalRef === externalRef && this.#isInScope(one));
+    const open = await this.#cards({ externalRef });
+    if (open.length > 0) return { open, closed: [] };
+    const found = await this.#cards({ externalRef, anyStatus: true });
+    // one that opened between the two lookups is not closed
     const isOpen = (one: ChannelPause) => one.status === PauseStatus.Pending;
     return { open: found.filter(isOpen), closed: found.filter((one) => !isOpen(one)) };
+  }
+
+  async #cards(card: { readonly externalRef: string; readonly anyStatus?: true }) {
+    const { items } = await findChannelPauses(this.app, { ...card, ...this.#query });
+    return items.filter((one) => one.externalRef === card.externalRef && this.#isInScope(one));
   }
 
   /** The click came from the card this pause was posted as, by this bot, for the tenant it serves. */

@@ -62,6 +62,9 @@ export class FakeBoard {
     this.#refused.add(actorId);
   }
 
+  /** How many pauses one page of a lookup holds, oldest first. */
+  pageSize = Infinity;
+
   /** The answers that were recorded, in order. */
   readonly answered: SeenAnswer[] = [];
 
@@ -79,7 +82,7 @@ export class FakeBoard {
         channelOf(one) === query.channel &&
         (query.externalRef === undefined || one.externalRef === query.externalRef),
     );
-    return Promise.resolve({ items: found.map(listed) });
+    return Promise.resolve({ items: found.slice(0, this.pageSize).map(listed) });
   }
 
   async enqueueResume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {

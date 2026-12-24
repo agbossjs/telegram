@@ -28,9 +28,21 @@ describe("a threaded reply answers the pause whose card it replies to", () => {
     ]);
     expect(world.board.listings[0]).toStrictEqual({
       externalRef: "100:101",
-      anyStatus: true,
       channel: CHANNEL,
     });
+  });
+
+  it("answers the open pause of a card with more closed ones than a page holds", async () => {
+    const world = new World();
+    world.board.pageSize = 1;
+    const card = { tenantId: "tenant-1", externalRef: "100:101" };
+    world.board.open({ ...card, pauseId: PAUSE_B, status: PauseStatus.Resolved });
+    world.board.open({ ...card, pauseId: PAUSE_A });
+    const { app } = world.instance();
+    const listener = telegramWebhookListener(app, { secretToken: SECRET, channel: CHANNEL });
+    const body = JSON.stringify(reply({ updateId: 1, fromId: 1001, text: "yes", replyTo: 101 }));
+    expect(await listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body })).toBe(200);
+    expect(world.board.answered.map((one) => one.request.pauseId)).toStrictEqual([PAUSE_A]);
   });
 
   it("a message that replies to nothing, or to no card of ours, is ignored", async () => {
