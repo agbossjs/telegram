@@ -1,4 +1,4 @@
-import { clip } from "../channel/card-text.js";
+import { clip, escapeHtml } from "../channel/card-text.js";
 import { answerCallback, sendMessage } from "../client/bot-methods.js";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import { codeOf } from "../support/error-code.js";
@@ -63,9 +63,10 @@ export class PersonTeller {
     });
   }
 
+  /** `text` as it is to be read: a message is HTML, and `<number>` would be a tag that Telegram refuses. */
   #send(chatId: number, replyTo: number, text: string): void {
     this.#track(
-      sendMessage(this.client, String(chatId), clip(text, MAX_TEXT), { replyTo }),
+      sendMessage(this.client, String(chatId), escapeHtml(clip(text, MAX_TEXT)), { replyTo }),
       (code) => {
         this.log.warn("telegram.send-failed", `sendMessage failed: ${code}`);
       },

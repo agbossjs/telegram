@@ -126,7 +126,7 @@ describe("a missing input asked in Telegram, on a real application", () => {
     expect(await ask.say(1, "amount 12, currency EUR")).toBe(200);
     expect(await ask.askStatus()).toBe(PauseStatus.Pending);
     expect(await ask.told()).toStrictEqual([
-      'I could not read that as an answer. Please write a JSON object: {"order": {"orderId": <text>, "amount": <whole number>}}.',
+      'I could not read that as an answer. Please write a JSON object: {"order": {"orderId": &lt;text&gt;, "amount": &lt;whole number&gt;}}.',
     ]);
     expect(await ask.say(2, JSON.stringify({ order: ORDER }))).toBe(200);
     expect(await ask.askStatus()).not.toBe(PauseStatus.Pending);

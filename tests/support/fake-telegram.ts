@@ -26,6 +26,13 @@ const json = (status: number, body: unknown): Response =>
 const failure = (status: number, description: string, extra: object = {}): Response =>
   json(status, { ok: false, error_code: status, description, ...extra });
 
+/** The tags a text of `parse_mode: "HTML"` may have, as far as the transport writes any. */
+const TAG = /<\/?(?:b|i|u|s|code|pre|blockquote)>/gu;
+const ENTITY = /&(?:lt|gt|amp|quot|#\d+);/gu;
+/** Whether Telegram takes the text: every other `<`, `>` and `&` has to be an entity. */
+const isTelegramHtml = (text: string): boolean =>
+  !/[<>&]/u.test(text.replace(TAG, "").replace(ENTITY, ""));
+
 /**
  * A fake Telegram Bot API as a `fetch`: no network. It keeps what the real one keeps that the transport depends on — the
  * update queue and its confirmed offset (`getUpdates(offset)` forgets everything below it), a `409` for a second
@@ -77,9 +84,9 @@ export class FakeTelegram {
     return this.calls.filter((call) => call.method === method);
   }
 
-  /** The cards sent, in order. */
+  /** The messages sent, in order; one whose HTML Telegram refuses never arrives. */
   get sent(): readonly FakeCall[] {
-    return this.callsOf("sendMessage");
+    return this.callsOf("sendMessage").filter((call) => isTelegramHtml(String(call.params.text)));
   }
 
   /** The edits that changed a message (a text or buttons), per message id. */
@@ -122,6 +129,8 @@ export class FakeTelegram {
     signal?: AbortSignal,
   ): Promise<Response> {
     if (method === "getUpdates") return this.#getUpdates(params, signal);
+    if (params.parse_mode === "HTML" && !isTelegramHtml(String(params.text)))
+      return failure(400, "Bad Request: can't parse entities: Unsupported start tag");
     if (method === "sendMessage") {
       const id = (this.#nextMessage += 1);
       this.#shown.set(String(id), {
