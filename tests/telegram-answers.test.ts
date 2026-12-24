@@ -7,6 +7,7 @@ import {
 } from "@agboss/core";
 import { FakeTransportApp } from "@agboss/core/testing/contracts";
 import { describe, expect, it } from "vitest";
+import { escapeHtml } from "../src/channel/card-text.js";
 import { startTelegramPolling } from "../src/polling/start-telegram-polling.js";
 import type { TelegramApp } from "../src/support/telegram-app.js";
 import {
@@ -199,7 +200,8 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
     world.board.fail(error, 2);
     expect(await send(say(1))).toBe(200);
     expect(await send(approve(2, PAUSE_A))).toBe(200);
-    expect([messages(world), toasts(world)]).toStrictEqual([[text], [text]]);
+    expect([messages(world), toasts(world)]).toStrictEqual([[escapeHtml(text)], [text]]);
+    expect(world.telegram.sent).toHaveLength(1); // Telegram took it
     expect(world.board.seen).toHaveLength(2);
   });
 

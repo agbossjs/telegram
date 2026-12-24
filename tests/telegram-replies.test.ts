@@ -1,7 +1,7 @@
 import { PauseError } from "@agboss/core";
 import { describe, expect, it } from "vitest";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
-import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { PAUSE_A, PAUSE_B, SECRET, SECRET_HEADER, World } from "./support/world.js";
 import { reply } from "./support/updates.js";
 
 function setup() {
@@ -63,6 +63,23 @@ describe("a threaded reply answers the pause whose card it replies to", () => {
     const { world, send } = setup();
     await send(reply({ updateId: 1, fromId: 1001, text: "yes", replyTo: 101 }));
     await send(reply({ updateId: 2, fromId: 1001, text: "yes again", replyTo: 101 }));
+    expect(world.board.seen).toHaveLength(1);
+  });
+
+  it("only the card replied to chooses the pause: an older open one is never answered instead, on any instance", async () => {
+    const { world, send } = setup();
+    world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-1", externalRef: "100:90" });
+    const update = reply({ updateId: 1, fromId: 1001, text: "yes", replyTo: 101 });
+    expect(await send(update)).toBe(200);
+    const another = telegramWebhookListener(world.instance("pod-b").app, { secretToken: SECRET });
+    const request = { headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) };
+    expect(await another.statusOf(request)).toBe(200);
+    // what the person writes, and what the message replied to says, name no pause
+    const text = `yes ${PAUSE_B}\nRequest id: ${PAUSE_B}`;
+    const quoting = reply({ updateId: 2, fromId: 1001, text, replyTo: 101 });
+    const message = { ...quoting.message, reply_to_message: { message_id: 101, text: PAUSE_B } };
+    await send({ ...quoting, message });
+    expect(world.board.answered.map((one) => one.request.pauseId)).toStrictEqual([PAUSE_A]);
     expect(world.board.seen).toHaveLength(1);
   });
 });
