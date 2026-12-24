@@ -38,7 +38,7 @@ export interface TelegramWebhookListener {
 }
 
 /**
- * `telegramWebhookListener(app, { secretToken })` — Telegram's signed webhook: a request without the exact secret in
+ * `telegramWebhookListener(app, { secretToken, channel })` — Telegram's signed webhook: a request without the exact secret in
  * `X-Telegram-Bot-Api-Secret-Token` is `401` and nothing is read or run. The client, the logger and the clock come from
  * `app.resolve`. A `200` means that the answer is recorded (`app.enqueueResume`) or never can be; a redelivered update
  * (the same `update_id`) runs once and ends as its first delivery does. Throws when nobody would

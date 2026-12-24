@@ -9,7 +9,7 @@ import type { TelegramPollingHandle } from "../src/polling/start-telegram-pollin
 import { BoundedMap } from "../src/update/bounded-map.js";
 import { FakeRateLimits } from "./support/fake-leases.js";
 import { approve } from "./support/updates.js";
-import { PAUSE_A, PAUSE_B, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, PAUSE_B, World } from "./support/world.js";
 import { VirtualClock } from "@agboss/core/testing";
 
 const running: TelegramPollingHandle[] = [];
@@ -19,7 +19,7 @@ afterEach(async () => {
 
 function start(world: World, name = "pod-a") {
   const one = world.instance(name);
-  const handle = startTelegramPolling(one.app);
+  const handle = startTelegramPolling(one.app, { channel: CHANNEL });
   running.push(handle);
   return { one, handle };
 }

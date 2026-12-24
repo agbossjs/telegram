@@ -8,7 +8,7 @@ import { UpdateStatus } from "./update-status.js";
 
 /** An answer that was not recorded and never will be, however often it is delivered: how it ends, and what the person is told. */
 export interface AnswerRefusal {
-  readonly status: UpdateStatus.Settled | UpdateStatus.Refused | UpdateStatus.Ignored;
+  readonly status: Exclude<UpdateStatus, UpdateStatus.Applied>;
   readonly text: string;
 }
 
@@ -40,14 +40,19 @@ const TEXT: Readonly<Record<ChannelRefusalReason, string>> = {
     "Your answer was not recorded: this run has reached one of its limits.",
 };
 
-function textOf({ reason, closedAs, expected }: ChannelRefusal): string {
-  // the vendor's or the person's repeat of an answer that was recorded: it is done, it did not fail
-  if (closedAs === PauseClosedReason.Answered) return "This request is already answered.";
+/** A repeat, the vendor's or a person's, of an answer that was recorded: it is done, it did not fail. */
+const ANSWERED: AnswerRefusal = {
+  status: UpdateStatus.Duplicate,
+  text: "This request is already answered.",
+};
+
+function textOf({ reason, expected }: ChannelRefusal): string {
   return expected === undefined ? TEXT[reason] : `${TEXT[reason]} Please write ${expected}.`;
 }
 
 /** The core's refusal of an answer that no repeat can mend; `undefined` for a failure that one may (a store that is down). */
 export function refusalOf(error: unknown): AnswerRefusal | undefined {
   const refusal = channelRefusalOf(error);
+  if (refusal?.closedAs === PauseClosedReason.Answered) return ANSWERED;
   return refusal && { status: STATUS[refusal.reason], text: textOf(refusal) };
 }

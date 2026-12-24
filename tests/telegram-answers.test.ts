@@ -14,7 +14,7 @@ import {
   type TelegramWebhookOptions,
 } from "../src/webhook/telegram-webhook.js";
 import { approve, reply } from "./support/updates.js";
-import { PAUSE_A, PAUSE_B, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, PAUSE_B, SECRET, SECRET_HEADER, World } from "./support/world.js";
 
 /** Two bots of one application wrote message 101 to the same person: both cards have the reference `100:101`. */
 const REFUND = {
@@ -33,6 +33,7 @@ const PAYOUT = {
 function listen(world: World, options: Partial<TelegramWebhookOptions> = {}) {
   const listener = telegramWebhookListener(world.instance().app, {
     secretToken: SECRET,
+    channel: CHANNEL,
     ...options,
   });
   const send = (update: object) =>
@@ -84,23 +85,17 @@ describe("two bots of one application, two tenants, one card reference", () => {
     ]);
   });
 
-  it.each([
-    ["no channel given", {}, PAYOUT],
-    ["two of its own", { channel: REFUND.channel }, { ...PAYOUT, channel: REFUND.channel }],
-  ])(
-    "more than one open match answers nothing, and the person is told: %s",
-    async (_name, options, other) => {
-      const world = worldOf(REFUND, other);
-      expect(await listen(world, options).send(say())).toBe(200);
-      expect(world.board.seen).toStrictEqual([]);
-      expect(messages(world)).toStrictEqual([
-        "More than one open request has this card, so your reply was not recorded. Please use its buttons.",
-      ]);
-    },
-  );
+  it("more than one open match of its own answers nothing, and the person is told", async () => {
+    const world = worldOf(REFUND, { ...PAYOUT, channel: REFUND.channel });
+    expect(await listen(world).send(say())).toBe(200);
+    expect(world.board.seen).toStrictEqual([]);
+    expect(messages(world)).toStrictEqual([
+      "More than one open request has this card, so your reply was not recorded. Please use its buttons.",
+    ]);
+  });
 
   it("the tenant alone tells two cards apart too", async () => {
-    const world = worldOf(REFUND, PAYOUT);
+    const world = worldOf(REFUND, { ...PAYOUT, channel: REFUND.channel });
     await listen(world, { tenantId: "tenant-2" }).send(say());
     expect(world.board.seen).toMatchObject([{ request: { pauseId: PAUSE_B } }]);
   });
@@ -108,8 +103,11 @@ describe("two bots of one application, two tenants, one card reference", () => {
 
 describe("a listener starts only on an application whose recorded answers somebody continues", () => {
   it.each([
-    ["the webhook", (app: TelegramApp) => telegramWebhookListener(app, { secretToken: SECRET })],
-    ["the poller", (app: TelegramApp) => startTelegramPolling(app)],
+    [
+      "the webhook",
+      (app: TelegramApp) => telegramWebhookListener(app, { secretToken: SECRET, channel: CHANNEL }),
+    ],
+    ["the poller", (app: TelegramApp) => startTelegramPolling(app, { channel: CHANNEL })],
   ])("%s refuses any other, and a wrapper of an application", (_name, start) => {
     const idle = new FakeTransportApp(undefined, { unansweredWhy: "no worker shares its stores" });
     expect(() => start(idle)).toThrow(ConfigError.Option);
@@ -234,7 +232,7 @@ describe("an acknowledgement means the answer is recorded", () => {
       await new Promise<void>((resolve) => (arrive = resolve));
       return call(...args);
     };
-    const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
+    const listener = telegramWebhookListener(one.app, { secretToken: SECRET, channel: CHANNEL });
     const body = JSON.stringify(approve(1, PAUSE_A));
     expect(await listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body })).toBe(200);
     expect(toasts(world)).toStrictEqual([]);

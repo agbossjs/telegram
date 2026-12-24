@@ -6,7 +6,7 @@ import { TelegramApiError } from "../src/client/telegram-api-error.js";
 import { TelegramSettings } from "../src/client/telegram-settings.js";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
-import { SECRET, SECRET_HEADER, PAUSE_A, PAUSE_B, World } from "./support/world.js";
+import { CHANNEL, SECRET, SECRET_HEADER, PAUSE_A, PAUSE_B, World } from "./support/world.js";
 import { approve, click } from "./support/updates.js";
 
 const send = (
@@ -29,7 +29,11 @@ function setup(
   const one = world.instance();
   world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
   world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-2", externalRef: "100:101" });
-  const listener = telegramWebhookListener(one.app, { secretToken: SECRET, ...options });
+  const listener = telegramWebhookListener(one.app, {
+    secretToken: SECRET,
+    channel: CHANNEL,
+    ...options,
+  });
   return { world, one, listener };
 }
 
@@ -82,7 +86,9 @@ describe("webhook authenticity: the secret token, fail closed", () => {
     "a weak secret token %j is refused when the listener is made",
     (weak) => {
       const { one } = setup();
-      expect(() => telegramWebhookListener(one.app, { secretToken: weak })).toThrow(/secretToken/);
+      expect(() =>
+        telegramWebhookListener(one.app, { secretToken: weak, channel: CHANNEL }),
+      ).toThrow(/secretToken/);
     },
   );
 });
@@ -120,7 +126,11 @@ describe("the listener on a real HTTP server (loopback)", () => {
   it("an oversized body is 413 and is not run", async () => {
     const world = new World();
     const one = world.instance();
-    const listener = telegramWebhookListener(one.app, { secretToken: SECRET, maxBodyBytes: 64 });
+    const listener = telegramWebhookListener(one.app, {
+      secretToken: SECRET,
+      channel: CHANNEL,
+      maxBodyBytes: 64,
+    });
     const server = createServer(listener.handle);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     closers.push(() => server.close());

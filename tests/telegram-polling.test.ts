@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { startTelegramPolling } from "../src/polling/start-telegram-polling.js";
 import type { TelegramPollingHandle } from "../src/polling/start-telegram-polling.js";
 import { approve } from "./support/updates.js";
-import { PAUSE_A, PAUSE_B, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, PAUSE_B, World } from "./support/world.js";
 
 const KEY = (world: World) => `telegram:poller:${world.instance().settings.botKey}`;
 const running: TelegramPollingHandle[] = [];
@@ -13,7 +13,7 @@ afterEach(async () => {
 
 function poll(world: World, name?: string) {
   const one = world.instance(name);
-  const handle = startTelegramPolling(one.app);
+  const handle = startTelegramPolling(one.app, { channel: CHANNEL });
   running.push(handle);
   return { one, handle };
 }

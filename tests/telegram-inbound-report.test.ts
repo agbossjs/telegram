@@ -6,14 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   startTelegramPolling,
   type TelegramPollingHandle,
-  type TelegramPollingOptions,
 } from "../src/polling/start-telegram-polling.js";
 import {
   telegramWebhookListener,
   type TelegramWebhookOptions,
 } from "../src/webhook/telegram-webhook.js";
 import { approve, click, reply } from "./support/updates.js";
-import { PAUSE_A, PAUSE_B, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, PAUSE_B, SECRET, SECRET_HEADER, World } from "./support/world.js";
 
 // reportChannelInbound (#1612) records on the application's meter; the test takes the reports themselves
 interface Inbound {
@@ -39,7 +38,11 @@ beforeEach(() => {
 
 function listen(options: Partial<TelegramWebhookOptions> = {}) {
   const one = world.instance();
-  const listener = telegramWebhookListener(one.app, { secretToken: SECRET, ...options });
+  const listener = telegramWebhookListener(one.app, {
+    secretToken: SECRET,
+    channel: CHANNEL,
+    ...options,
+  });
   const post = (body: string, headers: IncomingHttpHeaders = {}) =>
     listener.statusOf({ headers: { [SECRET_HEADER]: SECRET, ...headers }, body });
   const send = (update: object, headers?: IncomingHttpHeaders) =>
@@ -54,21 +57,21 @@ describe("the inbound metric (#1612) of the webhook: one report per delivery", (
     expect(reports).toHaveLength(1);
     expect(reports[0]?.app).toBe(one.app);
     expect(reports[0]?.report).toStrictEqual({
-      channel: "telegram",
+      channel: CHANNEL,
       transport: "webhook",
       outcome: "accepted",
       durationSeconds: 0,
     });
   });
 
-  it("names the channel the options name, and measures the seconds on the monotonic clock", async () => {
+  it("measures the seconds on the monotonic clock", async () => {
     const release = world.board.hold();
-    const { send } = listen({ channel: "refund-telegram" });
+    const { send } = listen();
     const pending = send(approve(1, PAUSE_A));
     await world.clock.advance(seconds(1.5));
     release();
     await pending;
-    expect(reports[0]?.report).toMatchObject({ channel: "refund-telegram", durationSeconds: 1.5 });
+    expect(reports[0]?.report).toMatchObject({ durationSeconds: 1.5 });
   });
 
   it("duplicate for an update handled before, or still being handled; the pause is resumed once", async () => {
@@ -101,13 +104,19 @@ describe("the inbound metric (#1612) of the webhook: one report per delivery", (
     expect(outcomes()).toStrictEqual(Array(5).fill("ignored"));
   });
 
-  it("ignored for a pause that is gone, and one another listener closed first", async () => {
+  it("ignored for a pause that is gone", async () => {
+    await listen().send(approve(1, PAUSE_B));
+    expect(outcomes()).toStrictEqual(["ignored"]);
+  });
+
+  it("a closed pause is a duplicate only when it was closed by an answer; closed otherwise it is ignored", async () => {
     const { send } = listen();
-    await send(approve(1, PAUSE_B));
-    const reason = PauseClosedReason.Answered;
-    world.board.fail(new PauseError.Closed({ pauseId: PAUSE_A, tenantId: "tenant-1", reason }));
-    await send(approve(2, PAUSE_A));
-    expect(outcomes()).toStrictEqual(["ignored", "ignored"]);
+    for (const [index, reason] of Object.values(PauseClosedReason).entries()) {
+      world.board.fail(new PauseError.Closed({ pauseId: PAUSE_A, tenantId: "tenant-1", reason }));
+      await send(approve(index + 1, PAUSE_A));
+    }
+    expect(Object.values(PauseClosedReason)[0]).toBe(PauseClosedReason.Answered);
+    expect(outcomes()).toStrictEqual(["duplicate", ...Array<string>(5).fill("ignored")]);
   });
 
   it("failed when the handling failed; Telegram's redelivery then counts on its own", async () => {
@@ -148,7 +157,7 @@ describe("the inbound metric (#1612) of the HTTP handler", () => {
   it("reports a served delivery once", async () => {
     expect(await serve({ body: JSON.stringify(approve(1, PAUSE_A)) })).toBe(200);
     expect(reports.map((one) => one.report)).toStrictEqual([
-      { channel: "telegram", transport: "webhook", outcome: "accepted", durationSeconds: 0 },
+      { channel: CHANNEL, transport: "webhook", outcome: "accepted", durationSeconds: 0 },
     ]);
   });
 
@@ -170,9 +179,9 @@ describe("the inbound metric (#1612) of the poller: one report per update", () =
   afterEach(async () => {
     await Promise.all(running.splice(0).map((handle) => handle.stop()));
   });
-  const poll = (options?: TelegramPollingOptions) => {
+  const poll = () => {
     const one = world.instance();
-    const handle = startTelegramPolling(one.app, options);
+    const handle = startTelegramPolling(one.app, { channel: CHANNEL });
     running.push(handle);
     return { one, handle };
   };
@@ -192,9 +201,9 @@ describe("the inbound metric (#1612) of the poller: one report per update", () =
     world.telegram.enqueue(approve(1, PAUSE_A));
     world.telegram.enqueue(approve(1, PAUSE_A));
     world.telegram.enqueue({ nothing: "here" } as never);
-    const { one } = poll({ channel: "refund-telegram" });
+    const { one } = poll();
     await reported(3);
-    const report = { channel: "refund-telegram", transport: "bot-poll", durationSeconds: 0 };
+    const report = { channel: CHANNEL, transport: "bot-poll", durationSeconds: 0 };
     expect(reports).toStrictEqual([
       { app: one.app, report: { ...report, outcome: "accepted" } },
       { app: one.app, report: { ...report, outcome: "duplicate" } },

@@ -46,7 +46,7 @@ export class TelegramUpdateHandler {
     private readonly app: TelegramApp,
     client: TelegramApiClient,
     log: TelegramLog,
-    private readonly options: UpdateHandlerOptions = {},
+    private readonly options: UpdateHandlerOptions,
   ) {
     this.#pauses = new PauseFinder(app, options);
     this.#person = new PersonTeller(client, log);

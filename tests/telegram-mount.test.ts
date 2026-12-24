@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import { approve } from "./support/updates.js";
-import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
 
 /** The node listener `@agboss/core/http` mounts (agbossjs/agboss#1617). */
 interface Mountable {
@@ -18,6 +18,7 @@ describe("the listener as @agboss/core/http mounts it", () => {
     world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
     const mounted: Mountable = telegramWebhookListener(world.instance().app, {
       secretToken: SECRET,
+      channel: CHANNEL,
     });
     const { kind, handle, settled } = mounted;
     expect(kind).toBe("node-http");

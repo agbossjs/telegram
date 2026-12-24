@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { codeOf } from "../src/support/error-code.js";
 import { SecretToken } from "../src/webhook/secret-token.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
-import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
 import { approve, click } from "./support/updates.js";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 
@@ -17,6 +17,7 @@ function setup(tenantId?: string) {
   world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
   const listener = telegramWebhookListener(one.app, {
     secretToken: SECRET,
+    channel: CHANNEL,
     ...(tenantId === undefined ? {} : { tenantId }),
   });
   const send = (update: object) =>
@@ -62,7 +63,10 @@ describe("a click is bound to the card its pause was posted as", () => {
   it("a pause that recorded no card (no externalRef) cannot be answered by a button", async () => {
     const world = new World();
     world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1" });
-    const listener = telegramWebhookListener(world.instance().app, { secretToken: SECRET });
+    const listener = telegramWebhookListener(world.instance().app, {
+      secretToken: SECRET,
+      channel: CHANNEL,
+    });
     await listener.statusOf({
       headers: { [SECRET_HEADER]: SECRET },
       body: JSON.stringify(approve(1, PAUSE_A)),
@@ -93,7 +97,7 @@ describe("a click is bound to the card its pause was posted as", () => {
         };
       },
     };
-    const listener = telegramWebhookListener(lying, { secretToken: SECRET });
+    const listener = telegramWebhookListener(lying, { secretToken: SECRET, channel: CHANNEL });
     await listener.statusOf({
       headers: { [SECRET_HEADER]: SECRET },
       body: JSON.stringify(approve(1, PAUSE_A)),
@@ -140,6 +144,7 @@ describe("the listener survives a broken request", () => {
     const world = new World();
     const listener = telegramWebhookListener(world.instance().app, {
       secretToken: SECRET,
+      channel: CHANNEL,
       maxBodyBytes: 20,
     });
     const server = createServer(listener.handle);

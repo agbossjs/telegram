@@ -9,10 +9,9 @@ export interface PauseScope {
   readonly tenantId?: string;
   /**
    * The name of the `@Channel` whose cards this bot posts: only its pauses are answered, and the inbound metric (#1612)
-   * is told it (default `"telegram"`). Give it when the application has more than one bot: message ids of private chats
-   * repeat across bots, so two cards can have one reference.
+   * is told it. Message ids of private chats repeat across bots, so the cards of two bots can have one reference.
    */
-  readonly channel?: string;
+  readonly channel: string;
 }
 
 /**
@@ -27,13 +26,19 @@ export class PauseFinder {
 
   /** The pause a button names, open or closed: `isCardOf` tells whether the click may answer it. */
   async named(pauseId: string): Promise<ChannelPause | undefined> {
-    const { items } = await findChannelPauses(this.app, { pauseId, ...this.#channel() });
+    const { items } = await findChannelPauses(this.app, {
+      pauseId,
+      channel: this.scope.channel,
+    });
     return items.find((one) => one.pauseId === pauseId);
   }
 
   /** Every open pause of this bot's whose card is `externalRef`: a reply answers it only when it is one. */
   async cardsAt(externalRef: string): Promise<readonly ChannelPause[]> {
-    const { items } = await findChannelPauses(this.app, { externalRef, ...this.#channel() });
+    const { items } = await findChannelPauses(this.app, {
+      externalRef,
+      channel: this.scope.channel,
+    });
     return items.filter(
       (one) =>
         one.status === PauseStatus.Pending &&
@@ -49,16 +54,9 @@ export class PauseFinder {
     return this.#isInScope(pause) && pause.externalRef === ref;
   }
 
-  #channel(): { readonly channel?: string } {
-    return this.scope.channel === undefined ? {} : { channel: this.scope.channel };
-  }
-
   /** A lookup is not trusted to have filtered. */
   #isInScope(pause: ChannelPause): boolean {
     const { tenantId, channel } = this.scope;
-    return (
-      (tenantId === undefined || pause.tenantId === tenantId) &&
-      (channel === undefined || pause.channel === channel)
-    );
+    return pause.channel === channel && (tenantId === undefined || pause.tenantId === tenantId);
   }
 }

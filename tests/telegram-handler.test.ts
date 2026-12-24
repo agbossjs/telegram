@@ -6,7 +6,7 @@ import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 import { InFlight } from "../src/support/in-flight.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import { approve, click, reply } from "./support/updates.js";
-import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
 
 interface Options {
   allowedChatIds?: number[];
@@ -18,7 +18,11 @@ function setup(options: Options = {}, open = true) {
   const world = new World();
   const one = world.instance();
   if (open) world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
-  const listener = telegramWebhookListener(one.app, { secretToken: SECRET, ...options });
+  const listener = telegramWebhookListener(one.app, {
+    secretToken: SECRET,
+    channel: CHANNEL,
+    ...options,
+  });
   const send = (update: object) =>
     listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
   return { world, one, listener, send };
@@ -79,7 +83,7 @@ describe("what a click is checked against, in order", () => {
   it("asks for the pause by its id, whoever's it is, and says each outcome in its own words", async () => {
     const { world, send } = setup();
     await send(approve(1, PAUSE_A));
-    expect(world.board.listings[0]).toStrictEqual({ pauseId: PAUSE_A });
+    expect(world.board.listings[0]).toStrictEqual({ pauseId: PAUSE_A, channel: CHANNEL });
     await send(approve(2, PAUSE_A));
     expect(toasts(world)).toStrictEqual(["Recorded.", "This request is already answered."]);
   });
@@ -196,7 +200,7 @@ describe("the HTTP side", () => {
   }) {
     const world = new World();
     const one = world.instance();
-    const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
+    const listener = telegramWebhookListener(one.app, { secretToken: SECRET, channel: CHANNEL });
     const req = new IncomingMessage(new Socket());
     req.method = parts.method ?? "POST";
     if (parts.secret !== undefined) req.headers[SECRET_HEADER] = parts.secret;
@@ -267,7 +271,7 @@ describe("the HTTP side", () => {
       };
     });
     const slow = { ...one.app, enqueueResume: () => held };
-    const listener = telegramWebhookListener(slow, { secretToken: SECRET });
+    const listener = telegramWebhookListener(slow, { secretToken: SECRET, channel: CHANNEL });
     const req = new IncomingMessage(new Socket());
     req.method = "POST";
     req.headers[SECRET_HEADER] = SECRET;

@@ -1,14 +1,14 @@
 import { PauseError } from "@agboss/core";
 import { describe, expect, it } from "vitest";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
-import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
 import { reply } from "./support/updates.js";
 
 function setup() {
   const world = new World();
   world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
   const one = world.instance();
-  const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
+  const listener = telegramWebhookListener(one.app, { secretToken: SECRET, channel: CHANNEL });
   const send = (update: object) =>
     listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
   return { world, one, send };
@@ -26,7 +26,7 @@ describe("a threaded reply answers the pause whose card it replies to", () => {
         options: { tenantId: "tenant-1", actor: { id: "1001" } },
       },
     ]);
-    expect(world.board.listings[0]).toStrictEqual({ externalRef: "100:101" });
+    expect(world.board.listings[0]).toStrictEqual({ externalRef: "100:101", channel: CHANNEL });
   });
 
   it("a message that replies to nothing, or to no card of ours, is ignored", async () => {

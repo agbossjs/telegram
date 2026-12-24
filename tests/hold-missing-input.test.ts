@@ -10,7 +10,7 @@ import { startTelegramPolling } from "../src/polling/start-telegram-polling.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import type { Instance } from "./support/stack.js";
 import { reply } from "./support/updates.js";
-import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
 
 // #1571: the hold policy's ask for a node's missing required input — a pause of the built-in HoldMissingInputTask
 // that a person answers with the value, in words, as a reply to the card
@@ -85,7 +85,7 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
   });
 
   it("takes a person's free-text answer by webhook: their words are recorded for the pause", async () => {
-    const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
+    const listener = telegramWebhookListener(one.app, { secretToken: SECRET, channel: CHANNEL });
     expect(await post(listener, answer(1, REPLY))).toBe(200);
     expect(world.board.seen).toStrictEqual([RESUMED]);
     expect(await pending()).toBe(0);
@@ -93,7 +93,7 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
 
   it("takes it by polling", async () => {
     world.telegram.enqueue(answer(1, REPLY));
-    const handle = startTelegramPolling(one.app);
+    const handle = startTelegramPolling(one.app, { channel: CHANNEL });
     await vi.waitFor(() => {
       expect(world.board.seen).toHaveLength(1);
     });
@@ -106,7 +106,7 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     world.board.fail(
       new PauseError.UninterpretableReply({ message: "no value", expected: INPUT.expectedReply }),
     );
-    const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
+    const listener = telegramWebhookListener(one.app, { secretToken: SECRET, channel: CHANNEL });
     expect(await post(listener, answer(1, "hm, let me think"))).toBe(200);
     expect(await pending()).toBe(1);
     expect(world.telegram.sent.at(-1)?.params.text).toBe(

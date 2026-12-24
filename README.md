@@ -113,7 +113,8 @@ import type { TelegramApp } from "@agboss/telegram";
 import { choices } from "./choices.js";
 
 export async function serveWebhook(app: TelegramApp, secretToken: string) {
-  const listener = telegramWebhookListener(app, { secretToken, choices });
+  const channel = "refund-telegram"; // the @Channel name: only pauses asked through it are answered
+  const listener = telegramWebhookListener(app, { secretToken, channel, choices });
   const server = createServer(listener.handle).listen(8080);
   return async () => {
     server.close();
@@ -126,7 +127,7 @@ The listener answers `405` to anything but POST, `413` to a body over `maxBodyBy
 
 ### How do I poll with getUpdates instead?
 
-Call `startTelegramPolling(app)` on every instance; it opens no port. One instance holds the leader slot, a lease of 15 seconds renewed every 5 seconds in the application's `RateLimitRepository`, keyed by a digest of the token, and polls. The others stand by and take over when the lease frees or expires, so no two instances poll one bot at once. Delete the bot's webhook first.
+Call `startTelegramPolling(app, { channel })` on every instance; it opens no port. One instance holds the leader slot, a lease of 15 seconds renewed every 5 seconds in the application's `RateLimitRepository`, keyed by a digest of the token, and polls. The others stand by and take over when the lease frees or expires, so no two instances poll one bot at once. Delete the bot's webhook first.
 
 ```ts
 import { startTelegramPolling } from "@agboss/telegram";
@@ -134,24 +135,25 @@ import type { TelegramApp } from "@agboss/telegram";
 import { choices } from "./choices.js";
 
 export function poll(app: TelegramApp) {
-  const polling = startTelegramPolling(app, { choices, longPollSeconds: 10 });
+  const channel = "refund-telegram"; // the @Channel name: only pauses asked through it are answered
+  const polling = startTelegramPolling(app, { channel, choices, longPollSeconds: 10 });
   return () => polling.stop(); // abort the long poll, finish the update, confirm the offset, free the slot
 }
 ```
 
 ### How are duplicates and restarts handled?
 
-`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already closed answers "This request is already answered or closed."
+`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already answered says "This request is already answered."
 
 An update whose answer could not be recorded (the store is down) is never confirmed. The poller asks for it again after 1, 2, 4, 8, 16 and then every 30 seconds, logs `telegram.update-held` each time, and tells a person who tapped a button "Not recorded yet. It will be tried again." The updates after it are handled meanwhile. Telegram itself keeps an unconfirmed update for 24 hours.
 
 ### Which metrics and traces are reported?
 
-The webhook and the poller tell the application's meter of each delivery once, through the core's `reportChannelInbound`: the channel (the `channel` option, default `telegram`; give it the `@Channel` name, because the core reports a name the application does not declare as `unknown`), the transport (`webhook` or `bot-poll`), the outcome and the seconds it took. No text, id or person is reported, and an application without a `meterProvider` records nothing.
+The webhook and the poller tell the application's meter of each delivery once, through the core's `reportChannelInbound`: the channel (the `channel` option, the `@Channel` name; the core reports a name the application does not declare as `unknown`), the transport (`webhook` or `bot-poll`), the outcome and the seconds it took. No text, id or person is reported, and an application without a `meterProvider` records nothing.
 
 - **`accepted`:** the answer was recorded, whatever the run does later.
-- **`duplicate`:** the `update_id` was handled before in this process, or together with this delivery.
-- **`ignored`:** nothing to answer: another update, a button or a chat that is not ours, a pause that is closed or gone, an unreadable reply or body, an answer the pause does not take, a body over the limit.
+- **`duplicate`:** the `update_id` was handled before in this process, or together with this delivery, or the pause was already answered.
+- **`ignored`:** nothing to answer: another update, a button or a chat that is not ours, a pause that is gone or was closed otherwise than by an answer, an unreadable reply or body, an answer the pause does not take, a body over the limit.
 - **`unauthorized`:** the secret is not the webhook's, or the person may not answer.
 - **`failed`:** the answer could not be recorded. The poller counts an update once, when it has ended: `failed` only when the poller stopped first.
 
@@ -163,7 +165,7 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 
 - **Wrong card:** a tap whose chat and message are not the pause's `externalRef` is refused as "This button is not valid."
 - **Refused person:** the pause is assigned to somebody else, or its `permitAnswer` or respondent rule says no; the person is told, Telegram is acknowledged, and nothing is recorded.
-- **Several bots:** give each listener or poller its `channel`, the name of the `@Channel` whose cards that bot posts. Then only pauses asked through it are answered. Telegram counts the messages of a private chat per bot, so the cards of two bots can have the same chat and message number.
+- **One bot, one channel:** `channel`, which each listener and poller requires, is the name of the `@Channel` whose cards that bot posts. Only pauses asked through it are answered; with several bots, start one listener or poller for each. Telegram counts the messages of a private chat per bot, so the cards of two bots can have the same chat and message number.
 - **More than one match:** a reply that fits more than one open pause answers none, and the person is told to use the buttons.
 - **Limits you can set:** `allowedChatIds` counts only taps and replies from those chats; `tenantId` answers only pauses of that tenant.
 - **Forged data:** `callback_data` is decoded only from the one canonical spelling the package writes; any other text is dropped.

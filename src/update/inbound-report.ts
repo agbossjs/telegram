@@ -21,8 +21,8 @@ export const inboundOutcomeOf = (status: UpdateStatus): ChannelInboundOutcome =>
 export interface InboundSource {
   readonly app: object;
   readonly clock: Clock;
-  /** The `@Channel` name; default `"telegram"`. */
-  readonly channel: string | undefined;
+  /** The `@Channel` name. */
+  readonly channel: string;
   readonly transport: Extract<ChannelInboundTransport, "webhook" | "bot-poll">;
 }
 
@@ -32,7 +32,7 @@ export interface InboundSource {
  * or a person. Never throws.
  */
 export function measureInbound(source: InboundSource): (outcome: ChannelInboundOutcome) => void {
-  const { app, clock, channel = "telegram", transport } = source;
+  const { app, clock, channel, transport } = source;
   const startedAt = clock.monotonicNow();
   return (outcome) => {
     reportChannelInbound(app, {

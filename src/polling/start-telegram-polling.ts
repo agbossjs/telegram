@@ -31,7 +31,7 @@ export interface TelegramPollingHandle {
  */
 export function startTelegramPolling(
   app: TelegramApp,
-  options: TelegramPollingOptions = {},
+  options: TelegramPollingOptions,
 ): TelegramPollingHandle {
   assertTakesChannelAnswers(app);
   const clock = app.resolve(Clock);

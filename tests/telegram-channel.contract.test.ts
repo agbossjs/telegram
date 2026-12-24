@@ -20,6 +20,8 @@ import { instanceOf } from "./support/stack.js";
 import { click } from "./support/updates.js";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 
+/** The `@Channel` the contract's pauses are asked through. */
+const CHANNEL = "refund-approval-channel";
 const REPLACED = "fedcba9876543210fedcba9876543210";
 const SECRET = testSecret("contract-secret-token-0123456789", "TELEGRAM_WEBHOOK_SECRET").reveal();
 const USERS = { [TransportUser.Authorized]: 1001, [TransportUser.Unauthorized]: 2002 };
@@ -47,7 +49,7 @@ channelTransportContract({
     const transport: TelegramApp = Object.assign(app, { resolve: one.app.resolve });
     const options = new TelegramChannelOptions({ chatId: String(CHAT) });
     const channel = new TelegramChannel(one.client, new TelegramNoticeMemory(), options);
-    const listener = telegramWebhookListener(transport, { secretToken: SECRET });
+    const listener = telegramWebhookListener(transport, { secretToken: SECRET, channel: CHANNEL });
     // the card the contract's pause is answered on, and the one a later send replaces
     const cards = new Map<string, number>();
     for (const pauseId of [REPLACED, TRANSPORT_PAUSE]) {
@@ -92,7 +94,7 @@ channelTransportContract({
         }),
       natFree: async (answer) => {
         telegram.enqueue(updateOf(answer));
-        const handle = startTelegramPolling(transport);
+        const handle = startTelegramPolling(transport, { channel: CHANNEL });
         polling.push(handle);
         await vi.waitFor(() => {
           expect(telegram.callsOf("answerCallbackQuery")).toHaveLength(1);
