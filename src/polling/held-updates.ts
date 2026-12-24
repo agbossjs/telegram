@@ -55,6 +55,7 @@ export class HeldUpdates {
 
   /** Only this update cannot be checked now: nobody else's answer has to wait for it. */
   isNotNow({ updateId }: TelegramUpdate): boolean {
+    // Stryker disable next-line OptionalChaining: every update in failing was added to #held by isResting or failed
     return this.#held.get(updateId)?.isNotNow === true;
   }
 
@@ -70,6 +71,7 @@ export class HeldUpdates {
 
   /** The store took somebody else's answer since the update failed first: an outage would have failed that one too. */
   isOwnFault({ updateId }: TelegramUpdate): boolean {
+    // Stryker disable next-line OptionalChaining: every update passed to isOwnFault is failing[0], already in #held
     return this.#held.get(updateId)?.isOwnFault === true;
   }
 

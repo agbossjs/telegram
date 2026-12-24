@@ -45,6 +45,7 @@ export const SHARDS = {
       "tests/telegram-groups.test.ts",
       "tests/telegram-public-chats.test.ts",
       "tests/telegram-not-now.test.ts",
+      "tests/telegram-held-update.test.ts",
       "tests/telegram-channel.contract.test.ts",
     ],
   },

@@ -95,12 +95,52 @@ describe("the card", () => {
   });
 
   it("refuses a bad chat id, a repeated key or a key that does not fit", () => {
-    expect(() => new TelegramChannelOptions({ chatId: "not a chat" })).toThrow(/chatId/);
+    const defaults = new TelegramChannelOptions();
+    expect(defaults.choices).toStrictEqual([]);
+    expect(defaults.chatId).toBeUndefined();
+    for (const bad of ["not a chat", "x123", "123x", "x@ops", "@ops!"])
+      expect(() => new TelegramChannelOptions({ chatId: bad })).toThrow(/chatId/);
+    expect(() => defaults.chatOf({ assigneeGroups: ["@refund_desk"] })).toThrow(/numeric id/);
+    expect(defaults.chatOf({ assigneeGroups: ["12345"] })).toBe("12345");
+    expect(defaults.chatOf({ assigneeGroups: ["x123", "123x", "-100"] })).toBe("-100");
     const choice = { key: "a", label: "A", decision: {} };
     expect(() => new TelegramChannelOptions({ choices: [choice, choice] })).toThrow(/choice key/);
     expect(
       () => new TelegramChannelOptions({ choices: [{ ...choice, key: "k".repeat(36) }] }),
     ).toThrow(/choice key/);
+  });
+
+  it("keeps missing-input instructions while open and drops them when closed", async () => {
+    const world = new World();
+    const channel = world.channel(world.instance());
+    const input = {
+      workflow: "refund-flow",
+      node: "pay",
+      fields: ["amount"],
+      expected: [
+        { field: "amount", slot: "pay.amount", dtoName: "Money", description: "d", producers: [] },
+      ],
+      expectedReply: "a number",
+    };
+    const outcome = await channel.send({ pauseId: PAUSE_A, input });
+    expect(String(world.telegram.sent[0]?.params.text)).toContain("To answer, reply");
+    const ref = outcome.externalRef ?? "";
+    await channel.onPauseTimeoutChanged({
+      pauseId: PAUSE_A,
+      deliveryId: "d1",
+      input,
+      externalRef: ref,
+    });
+    await channel.onPauseClosed({
+      pauseId: PAUSE_A,
+      deliveryId: "d2",
+      input,
+      externalRef: ref,
+      reason: PauseClosedReason.Expired,
+    });
+    const edits = world.telegram.callsOf("editMessageText").map((c) => String(c.params.text));
+    expect(edits[0]).toContain("To answer, reply");
+    expect(edits[1]).not.toContain("To answer, reply");
   });
 });
 

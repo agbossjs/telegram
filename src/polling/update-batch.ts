@@ -54,6 +54,7 @@ export class UpdateBatch {
   ): Promise<BatchEnd> {
     const failing: TelegramUpdate[] = [];
     const served: number[] = [];
+    // Stryker disable next-line ArrayDeclaration: #done is only queried by numeric updateId from parseUpdate
     const ended: number[] = [];
     for (const raw of batch) {
       if (signal.aborted) break;
@@ -96,6 +97,7 @@ export class UpdateBatch {
   #confirmed(served: readonly number[]): number | undefined {
     const until = served.findIndex((updateId) => !this.#done.has(updateId));
     const confirmed = until === -1 ? served : served.slice(0, until);
+    // Stryker disable next-line CallExpression: confirmed updateIds are never re-delivered; delete bounds #done size
     for (const updateId of confirmed) this.#done.delete(updateId);
     const last = confirmed.at(-1);
     return last === undefined ? undefined : last + 1;

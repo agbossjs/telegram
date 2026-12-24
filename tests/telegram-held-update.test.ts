@@ -183,13 +183,22 @@ describe("one update that always fails does not stop the bot: it is given up onc
     world.telegram.enqueue(approve(2, PAUSE_C));
     chat(3, 98);
     world.telegram.enqueue(approve(101, PAUSE_B));
-    poll();
+    const { one, handle } = poll();
     await turn();
     expect(answered()).toStrictEqual([PAUSE_C]);
     expect(told()).toStrictEqual([]);
     await pass(1);
     expect(answered()).toStrictEqual([PAUSE_C, PAUSE_B]);
     expect(told()).toStrictEqual([UNCONFIRMED]);
+    await handle.stop();
+    expect(reports.filter((o) => o !== "ignored")).toStrictEqual([
+      "accepted",
+      "failed",
+      "accepted",
+    ]);
+    const givenUp = one.logger.errors.filter((e) => e.code === "telegram.update-given-up");
+    expect(givenUp).toHaveLength(1);
+    expect(givenUp[0]?.message).toContain("not tried again");
   });
 
   it("after five minutes when there is room behind it too: the vendor's updates are not tried for ever", async () => {
@@ -212,11 +221,29 @@ describe("one update that always fails does not stop the bot: it is given up onc
     world.telegram.enqueue(approve(1, PAUSE_A));
     world.telegram.enqueue(approve(2, PAUSE_C));
     chat(3, 120);
-    poll();
+    const { handle } = poll();
     await turn();
     await pass(1);
+    await handle.stop();
     expect(answered()).toStrictEqual([PAUSE_C, PAUSE_A]);
     expect(told()).toStrictEqual([]);
+    expect(reports.filter((o) => o !== "ignored")).toStrictEqual(["accepted", "accepted"]);
+  });
+
+  it("keeps the incoming offset when no update in a batch is confirmed", async () => {
+    const { UpdateBatch } = await import("../src/polling/update-batch.js");
+    const { TelegramLog } = await import("../src/support/telegram-log.js");
+    const { TelegramUpdateHandler } = await import("../src/update/update-handler.js");
+    const one = world.instance();
+    const log = new TelegramLog(one.logger, world.clock);
+    const updates = new TelegramUpdateHandler(one.app, one.client, log, { channel: CHANNEL }, true);
+    const batch = new UpdateBatch(
+      updates,
+      { app: one.app, clock: world.clock, channel: CHANNEL, transport: "bot-poll" },
+      log,
+    );
+    const end = await batch.handle([], 42, new AbortController().signal);
+    expect(end.offset).toBe(42);
   });
 
   it("several that always fail are given up one after another", async () => {

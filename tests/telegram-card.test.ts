@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { clip, clipLines } from "../src/channel/card-text.js";
 import { keyboardOf, renderCard, type CardSubject } from "../src/channel/card.js";
 import { missingInputOf } from "../src/channel/missing-input.js";
+import { CallbackAction, decodeCallback } from "../src/codec/callback-data.js";
 
 const OPEN = { isOpen: true };
 const PAUSE = "0123456789abcdef0123456789abcdef";
@@ -43,6 +44,9 @@ describe("the ask for a missing input", () => {
         "To answer, reply to this message with a plain value: &lt;number&gt;",
       ].join("\n"),
     );
+    expect(renderCard({ input: askOf(field("amount", ["quote", "fx"])) }, OPEN)).toContain(
+      ", from quote, fx)",
+    );
   });
 
   it("no longer says how to answer once it is closed, and keeps its fields", () => {
@@ -77,6 +81,11 @@ describe("the ask for a missing input", () => {
     ["no field expected", askOf()],
     ["a field without its slot", { ...askOf(), expected: [{ ...field("a"), slot: undefined }] }],
     ["a field that is a text", { ...askOf(), expected: ["a"] }],
+    ["a field that is null", { ...askOf(), expected: [null] }],
+    [
+      "a valid field beside an invalid one",
+      { ...askOf(), expected: [field("a"), { ...field("b"), slot: undefined }] },
+    ],
     ["producers that are no texts", { ...askOf(), expected: [{ ...field("a"), producers: [1] }] }],
     ["a workflow that is no text", { ...askOf(field("a")), workflow: 1 }],
     ["a node that is no text", { ...askOf(field("a")), node: 1 }],
@@ -126,7 +135,22 @@ describe("a card always fits a Telegram message", () => {
   });
 
   it("clip keeps a text that fits, and cuts before a character that does not", () => {
-    expect([clip("abc", 3), clip("abcd", 3), clip("a😀bc", 3)]).toStrictEqual(["abc", "ab…", "a…"]);
+    expect([clip("abc", 3), clip("abcd", 3), clip("a😀bc", 3), clip("😀abcd", 5)]).toStrictEqual([
+      "abc",
+      "ab…",
+      "a…",
+      "😀ab…",
+    ]);
+  });
+
+  it("renders due date and omits choice key on approve/reject buttons", () => {
+    const expiresAt = new Date("2026-01-05T09:00:00.000Z");
+    expect(renderCard({ input: {}, expiresAt }, OPEN)).toContain("Due: 2026-01-05T09:00:00.000Z");
+    const approveButton = keyboardOf({ pauseId: PAUSE, input: {} }, [])[0]?.[0];
+    expect(decodeCallback(approveButton?.callback_data ?? "")).toStrictEqual({
+      action: CallbackAction.Approve,
+      pauseId: PAUSE,
+    });
   });
 
   it("clipLines keeps the lines that fit, up to the limit itself", () => {
