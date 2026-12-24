@@ -4,7 +4,7 @@ import {
   startTelegramPolling,
   type TelegramPollingHandle,
 } from "../src/polling/start-telegram-polling.js";
-import { approve } from "./support/updates.js";
+import { approve, reply } from "./support/updates.js";
 import { CHANNEL, PAUSE_A, PAUSE_B, World } from "./support/world.js";
 
 const reports = vi.hoisted(() => [] as (string | undefined)[]);
@@ -123,5 +123,146 @@ describe("an update that failed is never confirmed", () => {
     await turn();
     expect(answered()).toStrictEqual([PAUSE_A, PAUSE_B]);
     expect(reports).toStrictEqual(["accepted", "failed", "accepted"]);
+  });
+});
+
+const STRANGER = 666;
+const LOST_TAP = "Your answer was not recorded. Please press the button again.";
+const LOST_REPLY = "Your answer was not recorded. Please send it again.";
+/** A message nobody has to answer. */
+const chatter = (updateId: number) => ({
+  update_id: updateId,
+  message: {
+    message_id: 5000 + updateId,
+    from: { id: 7, is_bot: false },
+    chat: { id: 100 },
+    text: "hello",
+  },
+});
+const chat = (from: number, count: number): void => {
+  for (let i = 0; i < count; i += 1) world.telegram.enqueue(chatter(from + i));
+};
+/** The answers of `fromId` fail for as long as this is not undone (a permit that throws for people it does not know). */
+const failFor = (fromId: number): (() => void) => {
+  const record = world.board.enqueueResume.bind(world.board);
+  let isFailing = true;
+  world.board.enqueueResume = async (request, options) => {
+    const { actor } = options as { actor: { id: string } };
+    if (isFailing && actor.id === String(fromId)) throw new Error("no such user");
+    return record(request, options);
+  };
+  return () => (isFailing = false);
+};
+/** The people who were told that their answer is lost. */
+const told = () =>
+  world.telegram.sent
+    .map((one) => one.params.text)
+    .filter((text) => text === LOST_TAP || text === LOST_REPLY);
+
+describe("one update that always fails does not stop the bot: it is given up once the batch behind it is full", () => {
+  it("after five minutes, when nobody else answered meanwhile; those behind it are then served", async () => {
+    failFor(STRANGER);
+    world.telegram.enqueue(approve(1, PAUSE_A, STRANGER));
+    chat(2, 99);
+    world.telegram.enqueue(approve(101, PAUSE_B));
+    const { one } = poll();
+    await turn();
+    await pass(290);
+    expect(answered()).toStrictEqual([]);
+    expect(told()).toStrictEqual([]);
+    await pass(40);
+    expect(answered()).toStrictEqual([PAUSE_B]);
+    expect(world.telegram.confirmedOffset).toBe(102);
+    expect(told()).toStrictEqual([LOST_TAP]);
+    expect(reports.filter((outcome) => outcome === "failed")).toHaveLength(1);
+    expect(
+      one.logger.entries.filter((entry) => entry.code === "telegram.update-given-up"),
+    ).toHaveLength(1);
+  });
+
+  it("at its next failure, when somebody else's answer was recorded since it began to fail", async () => {
+    failFor(STRANGER);
+    world.telegram.enqueue(approve(1, PAUSE_A, STRANGER));
+    world.telegram.enqueue(approve(2, PAUSE_C));
+    chat(3, 98);
+    world.telegram.enqueue(approve(101, PAUSE_B));
+    poll();
+    await turn();
+    expect(answered()).toStrictEqual([PAUSE_C]);
+    expect(told()).toStrictEqual([]);
+    await pass(1);
+    expect(answered()).toStrictEqual([PAUSE_C, PAUSE_B]);
+    expect(told()).toStrictEqual([LOST_TAP]);
+  });
+
+  it("not while there is room behind it: it is tried for as long as it fails, and recorded in the end", async () => {
+    const mend = failFor(STRANGER);
+    world.telegram.enqueue(approve(1, PAUSE_A, STRANGER));
+    world.telegram.enqueue(approve(2, PAUSE_C));
+    chat(3, 97);
+    poll();
+    await turn();
+    await pass(900);
+    expect(told()).toStrictEqual([]);
+    mend();
+    await pass(30);
+    expect(answered()).toStrictEqual([PAUSE_C, PAUSE_A]);
+  });
+
+  it("one that failed once and is then recorded is not given up, however full the batch", async () => {
+    world.board.fail(down());
+    world.telegram.enqueue(approve(1, PAUSE_A));
+    world.telegram.enqueue(approve(2, PAUSE_C));
+    chat(3, 120);
+    poll();
+    await turn();
+    await pass(1);
+    expect(answered()).toStrictEqual([PAUSE_C, PAUSE_A]);
+    expect(told()).toStrictEqual([]);
+  });
+
+  it("several that always fail are given up one after another", async () => {
+    failFor(STRANGER);
+    world.telegram.enqueue(approve(1, PAUSE_A, STRANGER));
+    world.telegram.enqueue(approve(2, PAUSE_C, STRANGER));
+    chat(3, 200);
+    world.telegram.enqueue(approve(203, PAUSE_B));
+    poll();
+    await turn();
+    await pass(400);
+    expect(answered()).toStrictEqual([PAUSE_B]);
+    expect(told()).toStrictEqual([LOST_TAP, LOST_TAP]);
+  });
+
+  it("a person who replied is asked to send it again", async () => {
+    world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:300" });
+    failFor(STRANGER);
+    world.telegram.enqueue(reply({ updateId: 1, fromId: STRANGER, text: "yes", replyTo: 300 }));
+    chat(2, 120);
+    poll();
+    await turn();
+    await pass(330);
+    expect(told()).toStrictEqual([LOST_REPLY]);
+    expect(world.telegram.sent[0]?.params.reply_parameters).toMatchObject({ message_id: 501 });
+  });
+});
+
+describe("while the store as a whole is down nothing is dropped", () => {
+  it("an hour of it, with more waiting than Telegram serves at once: every answer is recorded after it", async () => {
+    world.board.fail(down(), Infinity);
+    world.board.failListings(Infinity);
+    world.telegram.enqueue(approve(1, PAUSE_A));
+    chat(2, 150);
+    world.telegram.enqueue(approve(152, PAUSE_B));
+    poll();
+    await turn();
+    await pass(3600);
+    expect(told()).toStrictEqual([]);
+    expect(world.telegram.confirmedOffset).toBe(0);
+    world.board.fail(down(), 0);
+    world.board.failListings(0);
+    await pass(30);
+    expect(answered()).toStrictEqual([PAUSE_A, PAUSE_B]);
+    expect(told()).toStrictEqual([]);
   });
 });
