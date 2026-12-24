@@ -108,7 +108,7 @@ describe("a review for a group is asked in its chat and answered there", () => {
 
   test("by a reply of anybody in it", async ({ app }) => {
     const ask = await asked(app, [{ group: String(DESK) }]);
-    expect(await ask.say('{"approved": true}')).toBe(200);
+    expect(await ask.say("ship it")).toBe(200);
     expect(await ask.isOpen()).toBe(false);
   });
 

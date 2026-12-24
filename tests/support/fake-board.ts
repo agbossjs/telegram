@@ -76,7 +76,7 @@ export class FakeBoard {
         (query.pauseId === undefined
           ? (one.status ?? PauseStatus.Pending) === PauseStatus.Pending
           : one.pauseId === query.pauseId) &&
-        (query.channel === undefined || channelOf(one) === query.channel) &&
+        channelOf(one) === query.channel &&
         (query.externalRef === undefined || one.externalRef === query.externalRef),
     );
     return Promise.resolve({ items: found.map(listed) });
