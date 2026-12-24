@@ -143,7 +143,9 @@ export function poll(app: TelegramApp) {
 
 `@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already closed answers "This request is already answered or closed."
 
-An update whose answer could not be recorded (the store is down) is never confirmed. The poller asks for it again after 1, 2, 4, 8, 16 and then every 30 seconds, logs `telegram.update-held` each time, and tells a person who tapped a button "Not recorded yet. It will be tried again." The updates after it are handled meanwhile. Telegram itself keeps an unconfirmed update for 24 hours.
+An update whose answer could not be recorded (the store is down) is not confirmed. The poller asks for it again after 1, 2, 4, 8, 16 and then every 30 seconds, logs `telegram.update-held` each time, and tells a person who tapped a button "Not recorded yet. It will be tried again." The updates after it are handled meanwhile. Telegram itself keeps an unconfirmed update for 24 hours.
+
+Telegram serves at most 100 updates from the first unconfirmed one on, so an update that always fails (a `permitAnswer` that throws for one person, for example) would in the end stop the bot for everybody. When 100 are served and the first of them keeps failing, it is given up: at its next failure when somebody else's answer was recorded since it began to fail, otherwise after five minutes if the application can look a pause up. It is then confirmed, logged as the error `telegram.update-given-up`, counted as `failed`, and the person is asked to answer again. While the store does not answer at all, nothing is given up. A store that can be read but not written to for more than five minutes looks like a failing update, so then an answer that holds up a full batch is dropped, with that message to the person.
 
 ### Which metrics and traces are reported?
 

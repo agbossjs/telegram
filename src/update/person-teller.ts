@@ -26,9 +26,13 @@ export class PersonTeller {
 
   /** A toast on the tapped button. Telegram takes one per tap: a tap that had its toast is told by a message under the card. */
   click(click: CallbackQuery, text: string): void {
-    if (!this.#toasted.has(click.id)) this.#toast(click, text);
-    else if (click.chatId !== undefined && click.messageId !== undefined)
-      this.#send(click.chatId, click.messageId, text);
+    if (this.#toasted.has(click.id)) this.#under(click, text);
+    else this.#toast(click, text);
+  }
+
+  /** A message under the card: by then Telegram takes no toast for the tap any more. */
+  clickLost(click: CallbackQuery): void {
+    this.#under(click, "Your answer was not recorded. Please press the button again.");
   }
 
   /** Stops the button's spinner when the answer could not be recorded yet; once, however often it is tried again. */
@@ -45,6 +49,10 @@ export class PersonTeller {
   /** Resolves when everything said so far has been sent, or has failed. */
   settled(): Promise<void> {
     return this.#telling.settled();
+  }
+
+  #under({ chatId, messageId }: CallbackQuery, text: string): void {
+    if (chatId !== undefined && messageId !== undefined) this.#send(chatId, messageId, text);
   }
 
   #toast(click: CallbackQuery, text: string): void {
