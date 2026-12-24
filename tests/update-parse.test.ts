@@ -65,6 +65,43 @@ describe("parseUpdate reads only what is there", () => {
         isOnBehalfOfChat: false,
       },
     });
+    expect(
+      parseUpdate({
+        update_id: 2,
+        message: {
+          ...message,
+          reply_to_message: { message_id: 3, from: { id: 5, is_bot: false } },
+        },
+      }),
+    ).toStrictEqual({
+      updateId: 2,
+      message: {
+        fromId: 7,
+        chatId: 9,
+        messageId: 4,
+        said: { text: "hi" },
+        isOnBehalfOfChat: false,
+      },
+    });
+    expect(
+      parseUpdate({
+        update_id: 2,
+        message: {
+          ...message,
+          reply_to_message: { message_id: 3, from: { id: 777, is_bot: true } },
+        },
+      }),
+    ).toStrictEqual({
+      updateId: 2,
+      message: {
+        fromId: 7,
+        chatId: 9,
+        messageId: 4,
+        said: { text: "hi" },
+        isOnBehalfOfChat: false,
+        replyToMessageId: 3,
+      },
+    });
   });
 
   it.each([

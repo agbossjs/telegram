@@ -55,6 +55,7 @@ export class PauseFinder {
    */
   async cardsAt(externalRef: string): Promise<CardPauses> {
     const open = await this.#cards({ externalRef });
+    // Stryker disable next-line ArrayDeclaration: update-handler only reads closed when open is empty
     if (open.length > 0) return { open, closed: [] };
     const found = await this.#cards({ externalRef, anyStatus: true });
     // one that opened between the two lookups is not closed

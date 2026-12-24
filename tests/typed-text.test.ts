@@ -61,6 +61,15 @@ describe("only what the person typed is an answer", () => {
     expect(answerOf(cited)).toBe("ten");
   });
 
+  it("keeps a newline between non-cited parts and ignores leading/nested cited or empty pre blocks", () => {
+    expect(answerOf(marked("@AgbossBotq5", ["blockquote", "q"]))).toBe("5");
+    expect(answerOf(marked("qhi", ["blockquote", "q"]))).toBe("hi");
+    expect(answerOf(marked("q   ", ["blockquote", "q"], ["pre", "   "]))).toBeUndefined();
+    expect(answerOf(marked("q ok", ["blockquote", "q"], ["strikethrough", "q"]))).toBe("ok");
+    expect(answerOf(marked("ok", ["blockquote", ""], ["strikethrough", "ok"]))).toBe("~ok~");
+    expect(answerOf(marked("a\n \n5", ["blockquote", "a"], ["blockquote", " "]))).toBe("5");
+  });
+
   it.each([
     ["a quote", marked("5000\nor 50?", ["blockquote", "or 50?"])],
     ["a folded quote", marked("5000\nor 50?", ["expandable_blockquote", "or 50?"])],
@@ -121,6 +130,9 @@ describe("a forwarded message is never an answer", () => {
       { forward_origin: { type: "hidden_user", sender_user_name: "Bob", date: 1 } },
     ],
     ["of an older Bot API server", { forward_from: sender, forward_date: 1 }],
+    ["with forward_date alone", { forward_date: 1 }],
+    ["with forward_from alone", { forward_from: sender }],
+    ["with forward_from_chat alone", { forward_from_chat: { id: -100, type: "channel" } }],
     ["posted by itself from a linked channel", { is_automatic_forward: true }],
     ["made by an inline bot", { via_bot: { id: 9, is_bot: true, first_name: "Gif" } }],
   ])("one %s, though it replies to the card", (_name, extra) => {

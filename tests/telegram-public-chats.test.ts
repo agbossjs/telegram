@@ -84,4 +84,45 @@ describe("a public chat is warned of at the start", () => {
     await start(undefined, [DESK]).settled();
     expect(codes()).toStrictEqual([]);
   });
+
+  it("warns with the public-chat message, handles missing options and omitted allowedChatIds, and aborts pending checks on stop", async () => {
+    const { world, one, codes, asked } = setup();
+    const failing: TelegramApp = {
+      ...one.app,
+      resolve: (token) => {
+        if (Object.is(token, TelegramChannelOptions)) throw new Error("missing options");
+        return one.app.resolve(token);
+      },
+    };
+    const listener = telegramWebhookListener(failing, { secretToken: SECRET, channel: CHANNEL });
+    await listener.settled();
+    expect(asked()).toStrictEqual([]);
+    expect(codes()).toStrictEqual([]);
+
+    const { PublicChats } = await import("../src/support/public-chats.js");
+    const { TelegramLog } = await import("../src/support/telegram-log.js");
+    const log = new TelegramLog(one.logger, world.clock);
+    const chats = new PublicChats(listing(one, "@refund_desk"), log);
+    expect(one.logger.entries[0]?.message).toContain("public");
+    await chats.stop();
+
+    const w2 = new World();
+    const two = w2.instance();
+    w2.telegram.answerOnce("getChat", { id: DESK, type: "supergroup", username: "desk" });
+    const abortSignals: (AbortSignal | undefined)[] = [];
+    const origCall = two.client.call.bind(two.client);
+    two.client.call = (method, params, options) => {
+      abortSignals.push(options?.signal);
+      if (method === "getChat")
+        return new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            reject(new Error("aborted"));
+          });
+        });
+      return origCall(method, params, options);
+    };
+    const pending = new PublicChats(two.app, new TelegramLog(two.logger, w2.clock), [DESK]);
+    await pending.stop();
+    expect(abortSignals[0]?.aborted).toBe(true);
+  });
 });

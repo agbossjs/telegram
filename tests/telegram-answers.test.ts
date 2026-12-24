@@ -1,10 +1,12 @@
 import {
   ConfigError,
   ExecutionError,
+  LimitError,
   PauseClosedReason,
   PauseError,
   ValidationError,
 } from "@agboss/core";
+import { usd } from "@agboss/core/units";
 import { FakeTransportApp } from "@agboss/core/testing/contracts";
 import { describe, expect, it } from "vitest";
 import { escapeHtml } from "../src/channel/card-text.js";
@@ -192,6 +194,18 @@ describe("a refusal that no redelivery can mend is acknowledged, and the person 
       new ExecutionError.Held({ message: "x" }),
       "This request is on hold. Please answer again later.",
     ],
+    [
+      "LimitError",
+      new LimitError.Steps({
+        message: "x",
+        path: ["wf"],
+        spentUsd: usd(0),
+        limit: 1,
+        actual: 2,
+        workflow: "wf",
+      }),
+      "Your answer was not recorded: this run has reached one of its limits.",
+    ],
   ])("%s: 200, once, for a reply and for a click", async (_name, error, text) => {
     const world = worldOf(REFUND);
     const { send } = listen(world);
@@ -238,9 +252,15 @@ describe("an acknowledgement means the answer is recorded", () => {
     const body = JSON.stringify(approve(1, PAUSE_A));
     expect(await listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body })).toBe(200);
     expect(toasts(world)).toStrictEqual([]);
-    const settled = listener.settled();
+    let isSettled = false;
+    const settled = listener.settled().then(() => {
+      isSettled = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(isSettled).toBe(false);
     arrive();
     await settled;
+    expect(isSettled).toBe(true);
     expect(toasts(world)).toStrictEqual(["Recorded."]);
   });
 

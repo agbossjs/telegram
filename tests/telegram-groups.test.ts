@@ -2,7 +2,7 @@
  * A review for a Telegram group, on a real application: whoever answers in that chat is of the group, for Telegram says where
  * the tap or the reply came from; nobody else is, whatever they say.
  */
-import { Channel, Injectable, PauseStatus, type PauseAssignee } from "@agboss/core";
+import { Channel, Injectable, PauseKind, PauseStatus, type PauseAssignee } from "@agboss/core";
 import { findChannelPauses } from "@agboss/core/channel-transport";
 import { testWith, type TestApp } from "@agboss/core/testing";
 import { days } from "@agboss/core/units";
@@ -173,5 +173,45 @@ describe("the tenants a bot serves", () => {
     const ask = await asked(app, undefined, { tenantId: "beta" });
     expect(await ask.tap()).toBe(200);
     expect(await ask.isOpen()).toBe(true);
+  });
+
+  test("polling starts when allTenants is set", async ({ app }) => {
+    await app.ready();
+    const handle = startTelegramPolling(app, { channel: CHANNEL, allTenants: true });
+    await expect(handle.stop()).resolves.toBeUndefined();
+  });
+
+  test("recordAnswer passes unfrozen actor without groups and empty groups when chatId is absent", async ({
+    app,
+  }) => {
+    await app.ready();
+    const { recordAnswer } = await import("../src/update/answer-recorder.js");
+    const calls: { actor?: unknown }[] = [];
+    const spyApp = {
+      ...app,
+      enqueueResume: (_request: unknown, options?: { actor?: unknown }) => {
+        calls.push({ actor: options?.actor });
+        return Promise.resolve({} as never);
+      },
+    };
+    const base = {
+      pauseId: "a".repeat(32),
+      tenantId: "acme",
+      kind: PauseKind.Approval,
+      target: "refund-tool-approval",
+      channel: CHANNEL,
+      status: PauseStatus.Pending,
+      askedAt: new Date("2026-01-05T09:00:00.000Z"),
+    };
+    await recordAnswer(spyApp, base, { reply: "ok" }, { fromId: 1001 }, undefined);
+    await recordAnswer(
+      spyApp,
+      { ...base, assigneeGroups: [String(DESK)] },
+      { reply: "ok" },
+      { fromId: 1001 },
+      undefined,
+    );
+    expect(Object.isFrozen(calls[0]?.actor)).toBe(false);
+    expect(calls[1]?.actor).toStrictEqual({ id: "1001" });
   });
 });

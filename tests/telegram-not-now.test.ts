@@ -136,6 +136,7 @@ describe("polling keeps an answer another instance may take", () => {
     expect(one.logger.errors.map((entry) => entry.code)).toStrictEqual([
       "telegram.answer-unconfirmed",
     ]);
+    expect(one.logger.errors[0]?.message).toContain("not tried again");
   });
 
   it("gives it up sooner when a full batch waits behind it, but not at its first try", async () => {
@@ -246,6 +247,97 @@ describe("the webhook asks Telegram for such an answer again", () => {
     await listener.settled();
     expect(toasts()).toStrictEqual([NOT_NOW]);
     expect(answered()).toStrictEqual([PAUSE_A]);
+  });
+
+  it("NotPossibleNowError keeps its name and message", async () => {
+    const { NotPossibleNowError } = await import("../src/update/not-possible-now-error.js");
+    const { FailedAnswers } = await import("../src/update/failed-answers.js");
+    const { TelegramLog } = await import("../src/support/telegram-log.js");
+    const error = new NotPossibleNowError();
+    expect(error.name).toBe("NotPossibleNowError");
+    expect(error.message).toBe("the answer cannot be checked now");
+    const one = world.instance();
+    const failed = new FailedAnswers(world.clock, new TelegramLog(one.logger, world.clock), () =>
+      Promise.resolve(true),
+    );
+    const boom = new Error("unexpected");
+    const quiet = { ended: () => undefined, delayed: () => undefined };
+    await expect(failed.settle(99, () => Promise.reject(boom), quiet)).rejects.toBe(boom);
+    await expect(failed.settle(100, () => Promise.reject(otherBuilds()), quiet)).rejects.toThrow();
+    await world.clock.advance(seconds(301));
+    await expect(failed.settle(100, () => Promise.reject(otherBuilds()), quiet)).rejects.toThrow(
+      "another build",
+    );
+  });
+
+  it("PauseFinder filters careless lookups and separates pauses opened between queries", async () => {
+    const { PauseFinder } = await import("../src/update/pause-finder.js");
+    const { PauseStatus } = await import("@agboss/core");
+    const one = world.instance();
+    let call = 0;
+    const base = {
+      pauseId: PAUSE_A,
+      tenantId: "tenant-1",
+      channel: CHANNEL,
+      externalRef: "100:101",
+    };
+    const sloppy = {
+      ...one.app,
+      findPauses: () => {
+        call += 1;
+        if (call === 1) return Promise.resolve({ items: [] });
+        return Promise.resolve({
+          items: [
+            { ...base, status: PauseStatus.Pending },
+            { ...base, pauseId: PAUSE_B, status: PauseStatus.Resolved },
+            { ...base, pauseId: PAUSE_C, externalRef: "999:999", status: PauseStatus.Pending },
+            { ...base, pauseId: "d".repeat(32), channel: "other", status: PauseStatus.Pending },
+          ],
+        });
+      },
+    };
+    const found = await new PauseFinder(sloppy, { channel: CHANNEL }).cardsAt("100:101");
+    expect(found.open.map((p) => p.pauseId)).toStrictEqual([PAUSE_A]);
+    expect(found.closed.map((p) => p.pauseId)).toStrictEqual([PAUSE_B]);
+  });
+
+  it("PersonTeller deduplicates delayed notices per tap/reply and skips sending when click coordinates are missing", async () => {
+    const { PersonTeller } = await import("../src/update/person-teller.js");
+    const { TelegramLog } = await import("../src/support/telegram-log.js");
+    const one = world.instance();
+    const teller = new PersonTeller(one.client, new TelegramLog(one.logger, world.clock));
+    const c1 = { id: "c1", fromId: 1, data: "d" };
+    const c2 = { id: "c2", fromId: 1, data: "d" };
+    teller.ofClick(c1).delayed(NOT_NOW);
+    teller.ofClick(c1).delayed(NOT_NOW);
+    teller.ofClick(c2).delayed(NOT_NOW);
+    const r1 = {
+      fromId: 1,
+      chatId: 100,
+      messageId: 1,
+      said: { text: "a" },
+      isOnBehalfOfChat: false,
+    };
+    const r2 = {
+      fromId: 1,
+      chatId: 100,
+      messageId: 2,
+      said: { text: "b" },
+      isOnBehalfOfChat: false,
+    };
+    teller.ofReply(r1).delayed(undefined);
+    teller.ofReply(r1).delayed(NOT_NOW);
+    teller.ofReply(r1).delayed(NOT_NOW);
+    teller.ofReply(r2).delayed(NOT_NOW);
+    await teller.settled();
+    expect(toasts()).toStrictEqual([NOT_NOW, NOT_NOW]);
+    expect(messages()).toStrictEqual([NOT_NOW, NOT_NOW]);
+    world.telegram.failOnce("answerCallbackQuery", 400, "old");
+    world.telegram.failOnce("answerCallbackQuery", 400, "old");
+    teller.click({ id: "m1", fromId: 1, data: "d", chatId: 100 }, "x");
+    teller.click({ id: "m2", fromId: 1, data: "d", messageId: 5 }, "x");
+    await teller.settled();
+    expect(messages()).toStrictEqual([NOT_NOW, NOT_NOW]);
   });
 
   it("a reply whose card cannot be looked up is told so in the end; one to a person's message is nobody's answer", async () => {
