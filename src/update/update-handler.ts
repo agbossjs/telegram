@@ -110,7 +110,7 @@ export class TelegramUpdateHandler {
   ): Promise<UpdateStatus> {
     const button = this.#buttonOf(click);
     if (button === undefined) {
-      this.#person.click(click, NOT_VALID);
+      this.#person.onlyToast(click, NOT_VALID);
       return UpdateStatus.Ignored;
     }
     const answer = () => this.#press(click, button, trace);

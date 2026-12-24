@@ -37,6 +37,12 @@ export class PersonTeller {
     else this.#toast(click, text);
   }
 
+  /** A toast and never a message: for a tap that is no answer of ours, perhaps in a chat the bot is not to write to. */
+  onlyToast(click: CallbackQuery, text: string): void {
+    this.#toasted.set(click.id, null);
+    this.#answer(click, text, () => undefined);
+  }
+
   /**
    * The person who tapped, told of the answer's end, and once of a failure that is tried again. With no text for it the tap still
    * stops the button's spinner, in words that claim nothing: the answer may be recorded.
@@ -49,7 +55,7 @@ export class PersonTeller {
       delayed: (text) => {
         if (text !== undefined) {
           if (this.#isFirst(`tap:${click.id}`)) this.click(click, text);
-        } else if (!this.#toasted.has(click.id)) this.#toast(click, CHECKING);
+        } else if (!this.#toasted.has(click.id)) this.onlyToast(click, CHECKING);
       },
     };
   }
@@ -95,10 +101,16 @@ export class PersonTeller {
 
   #toast(click: CallbackQuery, text: string): void {
     this.#toasted.set(click.id, null);
+    this.#answer(click, text, () => {
+      this.#under(click, text);
+    });
+  }
+
+  #answer(click: CallbackQuery, text: string, onFailed: () => void): void {
     this.#track(answerCallback(this.client, click.id, text), (code) => {
       const message = `answerCallbackQuery failed: ${code}`;
       this.log.warn("telegram.answer-callback-failed", message);
-      if (text !== CHECKING) this.#under(click, text); // which only stops the spinner
+      onFailed();
     });
   }
 

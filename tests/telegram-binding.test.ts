@@ -226,6 +226,20 @@ describe("small guards", () => {
     ]);
   });
 
+  it("a tap in a chat that is not allowed is told by a toast or not at all, however often it is delivered", async () => {
+    const { world } = setup();
+    const { app } = world.instance("strict");
+    const scope = { secretToken: SECRET, channel: CHANNEL, allowedChatIds: [777] };
+    const listener = telegramWebhookListener(app, scope);
+    world.telegram.failOnce("answerCallbackQuery", 400, "query is too old");
+    const headers = { [SECRET_HEADER]: SECRET };
+    for (const updateId of [1, 2])
+      await listener.statusOf({ headers, body: JSON.stringify(approve(updateId, PAUSE_A)) });
+    await listener.settled();
+    expect(world.board.seen).toStrictEqual([]);
+    expect(world.telegram.callsOf("sendMessage")).toStrictEqual([]);
+  });
+
   it("a failed toast that only stops the spinner is not said again", async () => {
     const { world, listener, send } = setup();
     world.board.fail(new Error("store down"));
