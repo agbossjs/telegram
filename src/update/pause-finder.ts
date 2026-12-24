@@ -13,7 +13,7 @@ export interface PauseScope {
   readonly tenantId?: string;
   /**
    * This bot serves every tenant of an application with a `tenantContext`: the pause found says whose it is. Such an
-   * application needs `tenantId` or this; with neither the core refuses the lookup and no answer is taken.
+   * application needs `tenantId` or this; with neither the listener does not start.
    */
   readonly allTenants?: true;
   /**
@@ -22,6 +22,10 @@ export interface PauseScope {
    */
   readonly channel: string;
 }
+
+/** Whether a listener says whose pauses it looks up: where the application has a `tenantContext` it does not start without. */
+export const isTenantNamed = ({ tenantId, allTenants }: PauseScope): boolean =>
+  tenantId !== undefined || allTenants === true;
 
 /**
  * Finds the pause an update answers, and tells whether it is one this bot may answer. It reads a pause's card reference as

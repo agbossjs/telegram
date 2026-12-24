@@ -13,6 +13,7 @@ import {
   TelegramChannelOptions,
   TelegramNoticeMemory,
   TelegramSettings,
+  startTelegramPolling,
   telegramWebhookListener,
 } from "../src/index.js";
 import type { PauseScope } from "../src/update/pause-finder.js";
@@ -151,12 +152,15 @@ describe("a review for a group is asked in its chat and answered there", () => {
 });
 
 describe("the tenants a bot serves", () => {
-  test("with neither tenantId nor allTenants the lookup is refused and nothing is recorded", async ({
+  test("with neither tenantId nor allTenants no listener starts: whoever deploys it finds out", async ({
     app,
   }) => {
-    const ask = await asked(app, undefined, {});
-    expect(await ask.tap()).toBe(500);
-    expect(await ask.isOpen()).toBe(true);
+    await app.ready();
+    const scope = { channel: CHANNEL };
+    const refused = /^\[channel\.tenant-not-named\]/u;
+    expect(() => telegramWebhookListener(app, { secretToken: SECRET, ...scope })).toThrow(refused);
+    expect(() => startTelegramPolling(app, scope)).toThrow(refused);
+    expect(telegram.calls).toStrictEqual([]);
   });
 
   test("tenantId answers its own pauses", async ({ app }) => {

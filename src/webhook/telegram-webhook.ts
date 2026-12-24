@@ -4,7 +4,9 @@ import { assertTakesChannelAnswers } from "@agboss/core/channel-transport";
 import { TelegramApiClient } from "../client/telegram-api-client.js";
 import { InFlight } from "../support/in-flight.js";
 import type { TelegramApp } from "../support/telegram-app.js";
+import { PublicChats } from "../support/public-chats.js";
 import { TelegramLog } from "../support/telegram-log.js";
+import { isTenantNamed } from "../update/pause-finder.js";
 import { inboundOutcomeOf, measureInbound, type InboundSource } from "../update/inbound-report.js";
 import { parseUpdate } from "../update/telegram-update.js";
 import { TelegramUpdateHandler } from "../update/update-handler.js";
@@ -42,19 +44,20 @@ export interface TelegramWebhookListener {
  * `X-Telegram-Bot-Api-Secret-Token` is `401` and nothing is read or run. The client, the logger and the clock come from
  * `app.resolve`. A `200` means that the answer is recorded (`app.enqueueResume`) or never can be; a redelivered update
  * (the same `update_id`) runs once and ends as its first delivery does. Throws when nobody would
- * continue an answer recorded on this instance.
+ * continue an answer recorded on this instance, or the application has a `tenantContext` and the options name no tenant.
  * Every delivery is told to the inbound metric once (#1612); a request that is no POST is none.
  */
 export function telegramWebhookListener(
   app: TelegramApp,
   options: TelegramWebhookOptions,
 ): TelegramWebhookListener {
-  assertTakesChannelAnswers(app);
+  assertTakesChannelAnswers(app, { isTenantNamed: isTenantNamed(options) });
   const secret = new SecretToken(options.secretToken);
   const clock = app.resolve(Clock);
   const log = new TelegramLog(app.resolve(Logger), clock);
   const source: InboundSource = { app, clock, channel: options.channel, transport: "webhook" };
   const updates = new TelegramUpdateHandler(app, app.resolve(TelegramApiClient), log, options);
+  const chats = new PublicChats(app, log, options.allowedChatIds);
   const running = new InFlight();
 
   const judge = async (request: WebhookRequest): Promise<Judged> => {
@@ -95,8 +98,19 @@ export function telegramWebhookListener(
       running.track(serve(req, res));
     },
     statusOf,
-    settled: () => running.settled().then(() => updates.settled()),
+    settled: () => ended(running, updates, chats),
   };
+}
+
+/** The requests in flight first, for they are what people are told of; then nothing asks Telegram any more. */
+async function ended(
+  running: InFlight,
+  updates: TelegramUpdateHandler,
+  chats: PublicChats,
+): Promise<void> {
+  await running.settled();
+  await updates.settled();
+  await chats.stop();
 }
 
 /** How a delivery ended: the status Telegram gets, and what the inbound metric is told. */

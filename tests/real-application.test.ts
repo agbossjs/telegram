@@ -88,10 +88,13 @@ async function asked(app: TestApp, recoverApp: () => Promise<TestApp>) {
     },
     told: async () => {
       await listener.settled();
-      return telegram.calls
-        .filter((call) => call.method !== "editMessageText")
-        .map((call) => call.params.text)
-        .slice(1);
+      return (
+        telegram.calls
+          // the start asks whether the default chat is public: that is told to nobody
+          .filter((call) => call.method !== "editMessageText" && call.method !== "getChat")
+          .map((call) => call.params.text)
+          .slice(1)
+      );
     },
   };
 }

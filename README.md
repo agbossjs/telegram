@@ -79,7 +79,7 @@ export const telegramServices: ServiceEntry[] = [
 
 ### Where does a card go?
 
-A card goes to the first group the pause is assigned to, else to the first assignee that is a chat, else to the `chatId` of `TelegramChannelOptions`. To ask one person, assign their numeric user id: it is the id of their private chat with the bot too. To ask a group, assign `{ group: "-1001234567890" }`, the group's numeric id as text: the card goes there, and whoever answers in that chat may answer. A plain text is always a person, so a group's id without `{ group }` lets nobody answer, and a group by its name (`@refund_desk`) fails at the ask, because an answer never says that name. With several groups only the first gets the card. With none of the three, `send` throws `TelegramChannel: no chatId and no assignee that is a chat`. The card shows the tool call and its input (escaped, cut at 2,000 characters) and the deadline when there is one. Every part has a limit, so a card always fits Telegram's 4,096 characters.
+A card goes to the first group the pause is assigned to, else to the first assignee that is a chat, else to the `chatId` of `TelegramChannelOptions`. To ask one person, assign their numeric user id: it is the id of their private chat with the bot too. To ask a group, assign `{ group: "-1001234567890" }`, the group's numeric id as text: the card goes there, and whoever answers in that chat may answer. A plain text is always a person, so a group's id without `{ group }` lets nobody answer, and a group by its name (`@refund_desk`) fails at the ask, because an answer never says that name. With several groups only the first gets the card, so the others cannot answer; a pause that is reassigned to another group keeps its card in the old chat, where it no longer answers. Assign one group for each pause, and ask again instead of reassigning to another chat. With none of the three, `send` throws `TelegramChannel: no chatId and no assignee that is a chat`. The card shows the tool call and its input (escaped, cut at 2,000 characters) and the deadline when there is one. Every part has a limit, so a card always fits Telegram's 4,096 characters.
 
 The ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, with what it means, says what to write (the core's own `expectedReply`: a plain value, or a JSON object of the missing fields) and has no Approve and Reject. The core reads such a reply without a model; one that nobody can read is answered with what it waits for.
 
@@ -96,7 +96,7 @@ export const options = new TelegramChannelOptions({ chatId: "@refund_desk", choi
 
 ## How do answers come back from Telegram?
 
-`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card is passed on as `app.enqueueResume({ pauseId, reply })` and read by the pause's `@ChannelInterpreter`. Only what the person typed is passed on: the block quotes and code blocks above the words and the mention of the bot the reply opens with are left out, a reply's quote is never read, and a forwarded message is never an answer. A quote or a code block below the words may take them back, so such a reply is no answer. Write a value as plain text: one in a code block is not read. The person is told in both cases. When the pause names assignees, only one of them may answer it (the core compares Telegram's numeric user id, as text) or somebody in an assigned group, unless the target's `permitAnswer` decides otherwise. The proof of the group is the chat Telegram says the tap or the reply came from, so everybody whom Telegram lets act in that chat may answer: assign a private group, not a public one. A reply sent on behalf of a chat (an anonymous administrator) names no person, so it is never recorded.
+`@agboss/telegram` accepts answers in one of two ways, and both end in the same handler: a signed webhook that Telegram calls, or `getUpdates` polling that needs no inbound port. A button tap answers the pause with its decision. A reply to the card is passed on as `app.enqueueResume({ pauseId, reply })` and read by the pause's `@ChannelInterpreter`. Only what the person typed is passed on: the block quotes and code blocks above the words and the mention of the bot the reply opens with are left out, a reply's quote is never read, and a forwarded message is never an answer. A quote or a code block below the words may take them back, so such a reply is no answer. Write a value as plain text: one in a code block is not read. The person is told in both cases. When the pause names assignees, only one of them may answer it (the core compares Telegram's numeric user id, as text) or somebody in an assigned group, unless the target's `permitAnswer` decides otherwise. The proof of the group is the chat Telegram says the tap or the reply came from, so everybody whom Telegram lets act in that chat may answer. See [Can anybody in a group approve?](#can-anybody-in-a-group-approve). A reply sent on behalf of a chat (an anonymous administrator) names no person, so it is never recorded.
 
 Give the webhook or the poller the application that `createApp` returned, not an object that wraps it. A pause is found by its card's exact reference with the core's `findChannelPauses`, which works on the instance; `app.listPauses` masks that reference by the application's PII policies, and a group's id reads like a phone number.
 
@@ -174,8 +174,18 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 - **One bot, one channel:** `channel`, which each listener and poller requires, is the name of the `@Channel` whose cards that bot posts. Only pauses asked through it are answered; with several bots, start one listener or poller for each. Telegram counts the messages of a private chat per bot, so the cards of two bots can have the same chat and message number.
 - **More than one match:** a reply that fits more than one open pause answers none, and the person is told to use the buttons.
 - **Limits you can set:** `allowedChatIds` counts only taps and replies from those chats.
-- **Tenants:** in an application with a `tenantContext`, give the webhook and the poller `tenantId` (only pauses of that tenant are answered) or `allTenants: true` (the pause found says whose it is). With neither, the core refuses the lookup and no answer is recorded.
+- **Tenants:** in an application with a `tenantContext`, give the webhook and the poller `tenantId` (only pauses of that tenant are answered) or `allTenants: true` (the pause found says whose it is). With neither, both functions throw at the start (`[channel.tenant-not-named]`).
 - **Forged data:** `callback_data` is decoded only from the one canonical spelling the package writes; any other text is dropped.
+
+### Can anybody in a group approve?
+
+Yes. A pause for a group, or for nobody in particular, is answered by whoever can act in the chat its card is in. **In a public group that is everybody who finds it**: they can join it, tap Approve, and the answer counts. The package does not ask Telegram who is a member or an administrator. Limit it in one of these ways:
+
+- **Named people:** assign their numeric user ids (`["123456789"]`) and no group. The card goes to the private chat of the first, and only the people named can answer.
+- **A private group:** one with no public name, which people join by an invitation. Whoever is in it may answer.
+- **A rule of your own:** the target's `permitAnswer` decides instead of the list.
+
+When the webhook or the poller starts, it looks at the chats it knows: the `chatId` of the application's `TelegramChannelOptions` and the groups in `allowedChatIds`. For each public one (`@name`, or a chat for which `getChat` gives a public name) it logs the warning `telegram.public-chat`, and it starts all the same. A group that only an `assign()` names is not known at the start: list your groups in `allowedChatIds`, and they are checked too. When Telegram does not say, the log has `telegram.chat-unchecked` at debug level.
 
 ## What does a card look like as the pause moves on?
 
@@ -184,6 +194,10 @@ Only a person Telegram has identified, through a button or a reply that belongs 
 ## What does the package remember in memory?
 
 `TelegramNoticeMemory` keeps, per pod, at most 10,000 `deliveryId` values and, for a replacing `send` only, the message of each pause the pod sent. It is not read to find a card to edit: notices use the event's `externalRef`. A pod that restarts forgets both, so a repeated notice edits the card once more, harmlessly.
+
+The webhook and the poller remember in their own process, too, which updates were handled (10,000), since when an answer has been failing, and who was told. After a restart or on another instance an answer may be tried for five minutes again and a person may read the same words twice. No answer is recorded twice for it, because the core records one answer for each pause.
+
+A message is read as it was when Telegram first delivered it. When an answer waits to be tried again, the package does not ask whether the person has edited or deleted the reply meanwhile, so the first words count.
 
 ## What does @agboss/telegram never print?
 
