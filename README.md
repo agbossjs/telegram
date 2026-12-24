@@ -123,7 +123,7 @@ export async function serveWebhook(app: TelegramApp, secretToken: string) {
 }
 ```
 
-The listener answers `405` to anything but POST, `413` to a body over `maxBodyBytes` (256 KiB by default), `400` to a body that is not JSON, `500` when the answer could not be recorded or this instance cannot take it now (Telegram then delivers the update again), and `200` otherwise. A `200` means that the answer is recorded or never can be: a pause already closed or on hold, a person who may not answer, a reply that cannot be read and an answer the pause does not take are acknowledged, and the person is told. A redelivery that arrives while the first is handled ends as the first does.
+The listener answers `405` to anything but POST, `413` to a body over `maxBodyBytes` (256 KiB by default), `400` to a body that is not JSON, `500` when the answer could not be recorded or checked (Telegram then delivers the update again, for five minutes at most: see below), and `200` otherwise. A `200` means that the answer is recorded, never can be, or could not be confirmed for five minutes: a pause already closed or on hold, a person who may not answer, a reply that cannot be read and an answer the pause does not take are acknowledged, and the person is told. A redelivery that arrives while the first is handled ends as the first does.
 
 ### How do I poll with getUpdates instead?
 
@@ -143,13 +143,15 @@ export function poll(app: TelegramApp) {
 
 ### How are duplicates and restarts handled?
 
-`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already answered says "This request was already answered. This click or reply changed nothing."
+`@agboss/telegram` asks Telegram for `offset = update_id + 1` only after the update has been handled, so a restart or a new leader is served exactly the updates that were not confirmed. An `update_id` handled before (by the webhook or the poller of the same process) is a duplicate and answered without a call, and a pause that is already answered says "This request was already answered."
 
-An update whose answer could not be recorded (the store is down) is not confirmed. The poller asks for it again after 1, 2, 4, 8, 16 and then every 30 seconds, logs `telegram.update-held` each time, and tells a person who tapped a button "Not recorded yet. It will be tried again." The updates after it are handled meanwhile. Telegram itself keeps an unconfirmed update for 24 hours.
+An update whose answer could not be recorded (the store is down) is not confirmed. The poller asks for it again after 1, 2, 4, 8, 16 and then every 30 seconds, logs `telegram.update-held` each time, and tells a person who tapped a button "Your answer is being checked." The updates after it are handled meanwhile. Telegram itself keeps an unconfirmed update for 24 hours.
 
-During a rolling deployment an answer can reach an instance whose build does not know the pause's channel, while another instance does. It is never confirmed as handled: the person is told once that it is not possible right now, the update is tried again after 1, 2, 4, 8, 16 and then every 30 seconds, and the answers of everybody else are taken meanwhile, with a wait of a second at most. After 15 minutes it is given up (sooner when it holds up a full batch, as below, and never at the first try): the person is asked to answer again, and the pause stays open.
+Sometimes nobody can say whether an answer is good: during a rolling deployment the instance that got it may not know the pause's channel, while another one does, or `permitAnswer`, a directory or an interpreter failed. The person is told once: "We could not check your answer yet. We keep trying for a few minutes and it may still count; you need not answer again." The update is tried again in the same way, and the answers of everybody else are taken meanwhile, with a wait of a second at most.
 
-Telegram serves at most 100 updates from the first unconfirmed one on, so an update that always fails (a `permitAnswer` that throws for one person, for example) would in the end stop the bot for everybody. When 100 are served and the first of them keeps failing, it is given up: at its next failure when somebody else's answer was recorded since it began to fail, otherwise after five minutes if the application can look a pause up. It is then confirmed, logged as the error `telegram.update-given-up`, counted as `failed`, and the person is asked to answer again. While the store does not answer at all, nothing is given up. A store that can be read but not written to for more than five minutes looks like a failing update, so then an answer that holds up a full batch is dropped, with that message to the person.
+An answer is tried again for five minutes (the core's `ANSWER_RETRY_FOR`), counted from its first failure in this process, because Telegram puts no time on a tap. Then it is let go, by the webhook with a `200` and by the poller with the next offset: it is logged as the error `telegram.answer-unconfirmed`, counted as `failed`, and the person reads "We could not confirm your answer. Look at the card before you answer again." It may be recorded all the same, when the store failed after its write, so no text says that it was not. The poller keeps every answer while the application cannot look a pause up at all: a long outage of the store loses none.
+
+Telegram serves at most 100 updates from the first unconfirmed one on, so an update that always fails (a `permitAnswer` that throws for one person, for example) would stop the bot for everybody. When 100 are served and the first of them keeps failing, it is given up at its next failure if somebody else's answer was recorded since it began to fail, without waiting for the five minutes. It is then confirmed, logged as the error `telegram.update-given-up`, counted as `failed`, and the person reads the same last text. A store that can be read but not written to for more than five minutes looks like answers that fail by themselves, so then they are let go too, with that text.
 
 ### Which metrics and traces are reported?
 
@@ -159,7 +161,7 @@ The webhook and the poller tell the application's meter of each delivery once, t
 - **`duplicate`:** the `update_id` was handled before in this process, or together with this delivery, or the pause was already answered.
 - **`ignored`:** nothing to answer: another update, a button or a chat that is not ours, a pause that is gone or was closed otherwise than by an answer, an unreadable reply or body, an answer the pause does not take, a body over the limit.
 - **`unauthorized`:** the secret is not the webhook's, or the person may not answer.
-- **`failed`:** the answer could not be recorded. The poller counts an update once, when it has ended: `failed` only when the poller stopped first.
+- **`failed`:** the answer could not be recorded or confirmed. The poller counts an update once, when it has ended: `failed` when it was let go, or when the poller stopped first.
 
 A `traceparent` (and `tracestate`) header on a webhook request is handed to `app.enqueueResume` as `traceContext`, so the resume joins that trace. Telegram sends none itself; a proxy or collector in front of the webhook may. Polled updates have none.
 

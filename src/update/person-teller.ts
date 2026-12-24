@@ -5,11 +5,13 @@ import { codeOf } from "../support/error-code.js";
 import { InFlight } from "../support/in-flight.js";
 import type { TelegramLog } from "../support/telegram-log.js";
 import { BoundedMap } from "./bounded-map.js";
+import type { ToldPerson } from "./failed-answers.js";
 import type { CallbackQuery, TextMessage } from "./telegram-update.js";
 
 const TOASTED_LIMIT = 10_000;
 /** Telegram takes 4096 characters in a message. */
 const MAX_TEXT = 4096;
+const CHECKING = "Your answer is being checked.";
 
 /**
  * Tells a person what became of their tap or reply, beside the delivery: Telegram is acknowledged when the answer is
@@ -31,22 +33,40 @@ export class PersonTeller {
     else this.#toast(click, text);
   }
 
-  /** A message under the card: by then Telegram takes no toast for the tap any more. */
-  clickLost(click: CallbackQuery): void {
-    this.#under(click, "Your answer was not recorded. Please press the button again.");
+  /**
+   * The person who tapped, told of the answer's end, and once of a failure that is tried again. With no text for it the tap still
+   * stops the button's spinner, in words that claim nothing: the answer may be recorded.
+   */
+  ofClick(click: CallbackQuery): ToldPerson {
+    return {
+      ended: (text) => {
+        this.click(click, text);
+      },
+      delayed: (text) => {
+        if (text !== undefined) {
+          if (this.#isFirst(`tap:${click.id}`)) this.click(click, text);
+        } else if (!this.#toasted.has(click.id)) this.#toast(click, CHECKING);
+      },
+    };
   }
 
-  /** Stops the button's spinner when the answer could not be recorded yet; once, however often it is tried again. */
-  clickDelayed(click: CallbackQuery, text = "Not recorded yet. It will be tried again."): void {
-    if (!this.#toasted.has(click.id)) this.#toast(click, text);
+  /** The same for a reply, which has no spinner: with no text nothing is said. */
+  ofReply(message: TextMessage): ToldPerson {
+    const key = `reply:${String(message.chatId)}:${String(message.messageId)}`;
+    return {
+      ended: (text) => {
+        this.reply(message, text);
+      },
+      delayed: (text) => {
+        if (text !== undefined && this.#isFirst(key)) this.reply(message, text);
+      },
+    };
   }
 
-  /** Why the answer in a reply is not recorded yet, when there is more to say than that; once, however often it is tried again. */
-  replyDelayed(message: TextMessage, text: string | undefined): void {
-    const key = `${String(message.chatId)}:${String(message.messageId)}`;
-    if (text === undefined || this.#delayed.has(key)) return;
+  #isFirst(key: string): boolean {
+    const isFirst = !this.#delayed.has(key);
     this.#delayed.set(key, null);
-    this.reply(message, text);
+    return isFirst;
   }
 
   /** A message under the person's reply. */

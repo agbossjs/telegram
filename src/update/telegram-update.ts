@@ -20,7 +20,7 @@ export interface TextMessage {
   readonly said: TypedReply;
   /** Sent on behalf of a chat (an anonymous administrator): `fromId` is a stand-in of Telegram's, no person. */
   readonly isOnBehalfOfChat: boolean;
-  /** The message it answers (a threaded reply); absent for a message that answers none. */
+  /** The message it answers (a threaded reply); absent for one that answers none, or a person's. */
   readonly replyToMessageId?: number;
 }
 
@@ -52,6 +52,13 @@ function callbackOf(raw: unknown): CallbackQuery | undefined {
 const personIdOf = (from: Record<string, unknown>, isChat: boolean): number | undefined =>
   from.is_bot === true && !isChat ? undefined : integerOf(from.id);
 
+/** The message a reply answers; none for one a person wrote, which is no card: replies among people are nobody's answer. */
+function repliedIdOf(raw: unknown): number | undefined {
+  if (!isRecord(raw)) return undefined;
+  const isPersons = isRecord(raw.from) && raw.from.is_bot === false;
+  return isPersons ? undefined : integerOf(raw.message_id);
+}
+
 function messageOf(raw: unknown): TextMessage | undefined {
   if (!isRecord(raw) || !isRecord(raw.from) || !isRecord(raw.chat)) return undefined;
   const fromId = personIdOf(raw.from, raw.sender_chat !== undefined);
@@ -60,9 +67,7 @@ function messageOf(raw: unknown): TextMessage | undefined {
   const said = typedReplyOf(raw);
   if (fromId === undefined || chatId === undefined || messageId === undefined || said === undefined)
     return undefined;
-  const replied = isRecord(raw.reply_to_message)
-    ? integerOf(raw.reply_to_message.message_id)
-    : undefined;
+  const replied = repliedIdOf(raw.reply_to_message);
   return {
     fromId,
     chatId,

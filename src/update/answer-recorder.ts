@@ -1,7 +1,6 @@
 import type { PauseActor, ResumeRequest, W3CTraceContext } from "@agboss/core";
 import { verifiedActor, type ChannelPause } from "@agboss/core/channel-transport";
 import type { TelegramApp } from "../support/telegram-app.js";
-import { refusalOf, type AnswerRefusal } from "./answer-refusal.js";
 
 /** What a person answers a pause with. */
 export type Answer = { readonly decision: unknown } | { readonly reply: string };
@@ -22,28 +21,18 @@ function actorOf({ assigneeGroups }: ChannelPause, { fromId, chatId }: Origin): 
   return verifiedActor(person, { groups: chatId === undefined ? [] : [String(chatId)] });
 }
 
-/**
- * Records the answer to `pause` in the tenant the pause itself names; the refusal, if any. Throws what a later try may mend:
- * a failure, or `NotPossibleNowError`.
- */
+/** Records the answer to `pause` in the tenant the pause itself names. */
 export async function recordAnswer(
   app: TelegramApp,
   pause: ChannelPause,
   answer: Answer,
   origin: Origin,
   traceContext: W3CTraceContext | undefined,
-): Promise<AnswerRefusal | undefined> {
+): Promise<void> {
   const request: ResumeRequest = { pauseId: pause.pauseId, ...answer };
-  try {
-    await app.enqueueResume(request, {
-      tenantId: pause.tenantId,
-      actor: actorOf(pause, origin),
-      ...(traceContext === undefined ? {} : { traceContext }),
-    });
-    return undefined;
-  } catch (error) {
-    const refusal = refusalOf(error);
-    if (refusal === undefined) throw error;
-    return refusal;
-  }
+  await app.enqueueResume(request, {
+    tenantId: pause.tenantId,
+    actor: actorOf(pause, origin),
+    ...(traceContext === undefined ? {} : { traceContext }),
+  });
 }

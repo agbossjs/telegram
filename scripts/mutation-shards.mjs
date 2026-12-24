@@ -23,6 +23,7 @@ export const SHARDS = {
       "src/update/answer-refusal.ts",
       "src/update/answer-recorder.ts",
       "src/update/not-possible-now-error.ts",
+      "src/update/failed-answers.ts",
       "src/update/person-teller.ts",
       "src/update/inbound-report.ts",
       "src/update/telegram-update.ts",

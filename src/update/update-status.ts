@@ -10,4 +10,6 @@ export enum UpdateStatus {
   Ignored = "ignored",
   /** The person may not answer this pause: nothing was recorded. */
   Refused = "refused",
+  /** It failed for as long as it may be tried: nobody knows whether its answer was recorded, and the person was told so. */
+  Unconfirmed = "unconfirmed",
 }

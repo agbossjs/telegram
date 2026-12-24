@@ -1,4 +1,3 @@
-import { vi, expect } from "vitest";
 import {
   channelTransportContract,
   TRANSPORT_PAUSE,
@@ -11,7 +10,11 @@ import { TelegramChannel } from "../src/channel/telegram-channel.js";
 import { TelegramChannelOptions } from "../src/channel/telegram-channel-options.js";
 import { TelegramNoticeMemory } from "../src/channel/telegram-notice-memory.js";
 import { parseRef } from "../src/client/bot-methods.js";
-import { startTelegramPolling } from "../src/polling/start-telegram-polling.js";
+import { LeaderLease } from "../src/polling/leader-lease.js";
+import { TelegramPoller } from "../src/polling/telegram-poller.js";
+import { UpdateBatch } from "../src/polling/update-batch.js";
+import { TelegramLog } from "../src/support/telegram-log.js";
+import { TelegramUpdateHandler } from "../src/update/update-handler.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import type { TelegramApp } from "../src/support/telegram-app.js";
 import { FakeRateLimits } from "./support/fake-leases.js";
@@ -20,8 +23,8 @@ import { instanceOf } from "./support/stack.js";
 import { click } from "./support/updates.js";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 
-/** What a tap is told that was not refused: the contract's `told()` is of answers refused. */
-const NO_REFUSAL = ["Recorded.", "Not recorded yet. It will be tried again."];
+/** What a tap is told that says nothing against the answer: the contract's `told()` is of the others. */
+const NO_REFUSAL = ["Recorded.", "Your answer is being checked."];
 const REPLACED = "fedcba9876543210fedcba9876543210";
 const SECRET = testSecret("contract-secret-token-0123456789", "TELEGRAM_WEBHOOK_SECRET").reveal();
 const USERS = { [TransportUser.Authorized]: 1001, [TransportUser.Unauthorized]: 2002 };
@@ -75,19 +78,21 @@ channelTransportContract({
         ...at,
       });
     };
-    const polling: { stop(): Promise<void> }[] = [];
-    /** One leader polls until what waits at Telegram was read: the tap is told of, or nothing is left. */
+    /**
+     * One leading of the same instance, as when its slot was gone and it took it again: it tries what waits at Telegram once, for the
+     * clock stands still. What the instance knows of an answer that failed stays.
+     */
+    const log = new TelegramLog(one.logger, clock);
+    const updates = new TelegramUpdateHandler(transport, one.client, log, scope, true);
+    const source = { app: transport, clock, channel: name, transport: "bot-poll" } as const;
+    const batch = new UpdateBatch(updates, source, log);
     const round = async (): Promise<undefined> => {
-      const taps = telegram.callsOf("answerCallbackQuery").length;
-      const polls = telegram.callsOf("getUpdates").length;
-      const handle = startTelegramPolling(transport, scope);
-      polling.push(handle);
-      await vi.waitFor(() => {
-        expect(telegram.callsOf("getUpdates").length).toBeGreaterThan(polls);
-        const isTold = telegram.callsOf("answerCallbackQuery").length > taps;
-        expect(isTold || telegram.queued === 0).toBe(true);
-      });
-      await handle.stop();
+      const lease = new LeaderLease(limits, one.settings.botKey);
+      const poller = new TelegramPoller(one.client, lease, batch, clock, log, 10);
+      poller.start();
+      for (let i = 0; i < 30; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      await poller.stop();
+      await updates.settled();
       return undefined;
     };
     const harness: ChannelTransportHarness = {
@@ -99,30 +104,36 @@ channelTransportContract({
         headers: { "X-Telegram-Bot-Api-Secret-Token": SECRET },
         body: JSON.stringify(updateOf(answer)),
       }),
+      redelivery: (request) => request, // Telegram stamps no delivery
       // a node server hands the listener its headers lower-cased
-      handle: (request) =>
-        listener.statusOf({
+      handle: async (request) => {
+        const status = await listener.statusOf({
           headers: Object.fromEntries(
             Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]),
           ),
           body: request.body,
-        }),
+        });
+        await listener.settled(); // the person was told
+        return status;
+      },
       natFree: (answer) => {
         telegram.enqueue(updateOf(answer));
         return round();
       },
       natFreeAgain: round,
+      // on the button, or under the card when the button had its toast
       told: () =>
-        telegram
-          .callsOf("answerCallbackQuery")
+        telegram.calls
+          .filter(({ method, params }) =>
+            method === "sendMessage"
+              ? params.reply_parameters !== undefined
+              : method === "answerCallbackQuery",
+          )
           .map((call) => String(call.params.text))
           .filter((text) => !NO_REFUSAL.includes(text)),
       upstreamEdits: (pauseId) => telegram.editsOf(cards.get(pauseId) ?? -1),
       isReplaced: (pauseId) => telegram.hasNoButtons(cards.get(pauseId) ?? -1),
-      close: async () => {
-        await Promise.all(polling.map((handle) => handle.stop()));
-        await listener.settled();
-      },
+      close: () => listener.settled(),
     };
     return harness;
   },

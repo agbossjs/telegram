@@ -13,7 +13,7 @@ const FULL_BATCH = 100;
 export enum Hold {
   /** An answer failed, perhaps with the whole store: the waits grow. */
   Failing = "failing",
-  /** Only answers another instance may take are left: they have waits of their own, and new updates are asked for soon. */
+  /** Only answers nobody can check now are left: they have waits of their own, and new updates are asked for soon. */
   NotNow = "not-now",
 }
 
@@ -30,9 +30,9 @@ export interface BatchEnd {
  * before it, so its answer is not lost. Those after it are handled all the same and remembered, so one that keeps
  * failing holds nobody else's answer. Telegram serves no more than a hundred from the offset on, so once that many wait
  * behind it, nobody's new answer would ever arrive: then an update that fails by itself, not with the whole store, is
- * given up, and its person is asked to answer again. An answer another instance may take (a rolling deployment) is tried
- * again at a pace of its own, for fifteen minutes at most, and nobody waits for it. The inbound metric is told of an update once, when it has ended
- * (#1612).
+ * given up, and its person is told to look at the card. An answer nobody can check now (a rolling deployment) is tried again at
+ * a pace of its own, and nobody waits for it. After `ANSWER_RETRY_FOR` the handler itself ends an answer that still fails, unless
+ * the store is down. The inbound metric is told of an update once, when it has ended (#1612).
  */
 export class UpdateBatch {
   /** The updates handled after one that failed: served again, they are passed over. */
@@ -68,7 +68,7 @@ export class UpdateBatch {
       else failing.push(update);
     }
     for (const updateId of ended) this.#done.add(updateId);
-    const isFreed = await this.#isFreed(failing, served.length >= FULL_BATCH);
+    const isFreed = this.#isFreed(failing, served.length >= FULL_BATCH);
     return {
       offset: this.#confirmed(served) ?? from,
       hold: isFreed ? undefined : this.#holdOf(failing),
@@ -80,19 +80,11 @@ export class UpdateBatch {
     return failing.every((update) => this.#held.isNotNow(update)) ? Hold.NotNow : Hold.Failing;
   }
 
-  /** Whether an update was given up, so that what waited behind it is asked for at once. */
-  async #isFreed(failing: readonly TelegramUpdate[], isFull: boolean): Promise<boolean> {
-    const hopeless = failing.filter((update) => this.#held.isExhausted(update));
-    const [first] = failing;
-    if (
-      first !== undefined &&
-      isFull &&
-      !hopeless.includes(first) &&
-      (await this.#isHopeless(first))
-    )
-      hopeless.push(first);
-    for (const update of hopeless) this.#giveUp(update);
-    return hopeless.length > 0;
+  /** Whether the update that holds up a full batch was given up, so that what waited behind it is asked for at once. */
+  #isFreed([first]: readonly TelegramUpdate[], isFull: boolean): boolean {
+    if (first === undefined || !isFull || !this.#held.isOwnFault(first)) return false;
+    this.#giveUp(first);
+    return true;
   }
 
   /** On the end of a leading: what still fails is served to the next leader, and counted again there. */
@@ -109,15 +101,10 @@ export class UpdateBatch {
     return last === undefined ? undefined : last + 1;
   }
 
-  /** Whether waiting for the update that holds up a full batch makes no sense. */
-  #isHopeless(first: TelegramUpdate): Promise<boolean> {
-    return this.#held.isHopeless(first, () => this.updates.isStoreUp());
-  }
-
   #giveUp(update: TelegramUpdate): void {
     this.log.error(
       "telegram.update-given-up",
-      "an update kept failing and is not tried again; its answer was not recorded, and the person is asked to answer again",
+      "an update kept failing and is not tried again; its answer may be recorded or not, and the person is told to look at the card",
     );
     this.#held.reportOf(update)("failed");
     this.#held.ended(update);

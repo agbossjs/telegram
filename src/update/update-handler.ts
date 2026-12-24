@@ -1,4 +1,4 @@
-import type { W3CTraceContext } from "@agboss/core";
+import { Clock, type W3CTraceContext } from "@agboss/core";
 import type { TelegramApiClient } from "../client/telegram-api-client.js";
 import type { TelegramChoice } from "../channel/telegram-channel-options.js";
 import { CallbackAction, decodeCallback } from "../codec/callback-data.js";
@@ -6,9 +6,9 @@ import type { CallbackData } from "../codec/callback-data.js";
 import type { TelegramApp } from "../support/telegram-app.js";
 import type { TelegramLog } from "../support/telegram-log.js";
 import { recordAnswer } from "./answer-recorder.js";
-import { GONE, NOT_USABLE } from "./answer-refusal.js";
+import { GONE, NOT_USABLE, UNCONFIRMED } from "./answer-refusal.js";
 import { BoundedMap } from "./bounded-map.js";
-import { NotPossibleNowError } from "./not-possible-now-error.js";
+import { FailedAnswers } from "./failed-answers.js";
 import { PauseFinder, type PauseScope } from "./pause-finder.js";
 import { PersonTeller } from "./person-teller.js";
 import type { CallbackQuery, TelegramUpdate, TextMessage } from "./telegram-update.js";
@@ -24,7 +24,6 @@ export interface UpdateHandlerOptions extends PauseScope {
 const SEEN_LIMIT = 10_000;
 /** An id no pause has. */
 const NO_PAUSE = "0".repeat(32);
-const LOST_REPLY = "Your answer was not recorded. Please send it again.";
 const NOT_VALID = "This button is not valid.";
 /** An anonymous administrator, or a channel's own post: Telegram names a stand-in, and nobody can be held to that. */
 const NOBODY =
@@ -42,15 +41,23 @@ export class TelegramUpdateHandler {
   readonly #seen = new BoundedMap<Promise<UpdateStatus>>(SEEN_LIMIT);
   readonly #pauses: PauseFinder;
   readonly #person: PersonTeller;
+  readonly #failed: FailedAnswers;
 
   constructor(
     private readonly app: TelegramApp,
     client: TelegramApiClient,
     log: TelegramLog,
     private readonly options: UpdateHandlerOptions,
+    /** The poller's: Telegram keeps its updates and nobody waits, so while the store is down no answer is given up. */
+    keepsInOutage = false,
   ) {
     this.#pauses = new PauseFinder(app, options);
     this.#person = new PersonTeller(client, log);
+    this.#failed = new FailedAnswers(
+      app.resolve(Clock),
+      log,
+      async () => keepsInOutage && !(await this.#isStoreUp()),
+    );
   }
 
   /** `traceContext`: the caller's trace, which the resume continues (#1611); a polled update has none. */
@@ -72,17 +79,17 @@ export class TelegramUpdateHandler {
   }
 
   /** Whether the application answers a lookup at all: when it does not, a failure says nothing of the update that met it. */
-  async isStoreUp(): Promise<boolean> {
+  async #isStoreUp(): Promise<boolean> {
     return this.#pauses.named(NO_PAUSE).then(
       () => true,
       () => false,
     );
   }
 
-  /** An update nobody will try again: whoever wrote it is asked to answer again. */
+  /** An update nobody will try again: whoever wrote it is told that nobody could confirm it. */
   giveUp({ callback, message }: TelegramUpdate): void {
-    if (callback !== undefined) this.#person.clickLost(callback);
-    if (message !== undefined) this.#person.reply(message, LOST_REPLY);
+    if (callback !== undefined) this.#person.click(callback, UNCONFIRMED.text);
+    if (message !== undefined) this.#person.reply(message, UNCONFIRMED.text);
   }
 
   /** Resolves when every person has been told what became of their answer: await it before the application closes. */
@@ -91,23 +98,23 @@ export class TelegramUpdateHandler {
   }
 
   async #dispatch(update: TelegramUpdate, trace?: W3CTraceContext): Promise<UpdateStatus> {
-    if (update.callback !== undefined) return this.#click(update.callback, trace);
-    if (update.message !== undefined) return this.#reply(update.message, trace);
+    if (update.callback !== undefined) return this.#click(update.callback, update.updateId, trace);
+    if (update.message !== undefined) return this.#reply(update.message, update.updateId, trace);
     return UpdateStatus.Ignored;
   }
 
-  async #click(click: CallbackQuery, trace?: W3CTraceContext): Promise<UpdateStatus> {
+  async #click(
+    click: CallbackQuery,
+    updateId: number,
+    trace?: W3CTraceContext,
+  ): Promise<UpdateStatus> {
     const button = this.#buttonOf(click);
     if (button === undefined) {
       this.#person.click(click, NOT_VALID);
       return UpdateStatus.Ignored;
     }
-    try {
-      return await this.#press(click, button, trace);
-    } catch (error) {
-      this.#person.clickDelayed(click, notNowIn(error));
-      throw error;
-    }
+    const answer = () => this.#press(click, button, trace);
+    return this.#failed.settle(updateId, answer, this.#person.ofClick(click));
   }
 
   async #press(
@@ -120,10 +127,9 @@ export class TelegramUpdateHandler {
       this.#person.click(click, NOT_VALID);
       return UpdateStatus.Ignored;
     }
-    const refusal =
-      pause === undefined ? GONE : await recordAnswer(this.app, pause, { decision }, click, trace);
-    this.#person.click(click, refusal?.text ?? "Recorded.");
-    return refusal?.status ?? UpdateStatus.Applied;
+    if (pause !== undefined) await recordAnswer(this.app, pause, { decision }, click, trace);
+    this.#person.click(click, pause === undefined ? GONE.text : "Recorded.");
+    return pause === undefined ? GONE.status : UpdateStatus.Applied;
   }
 
   /** What a click's button stands for; `undefined` for a text that is none of ours, a choice we lack, a chat not allowed. */
@@ -147,9 +153,18 @@ export class TelegramUpdateHandler {
     return allowed === undefined || allowed.some((id) => id === chatId);
   }
 
-  async #reply(message: TextMessage, trace?: W3CTraceContext): Promise<UpdateStatus> {
+  async #reply(
+    message: TextMessage,
+    updateId: number,
+    trace?: W3CTraceContext,
+  ): Promise<UpdateStatus> {
     if (message.replyToMessageId === undefined || !this.#isAllowed(message.chatId))
       return UpdateStatus.Ignored;
+    const answer = () => this.#take(message, trace);
+    return this.#failed.settle(updateId, answer, this.#person.ofReply(message));
+  }
+
+  async #take(message: TextMessage, trace?: W3CTraceContext): Promise<UpdateStatus> {
     const ref = `${String(message.chatId)}:${String(message.replyToMessageId)}`;
     const [pause, ...others] = await this.#pauses.cardsAt(ref);
     if (pause === undefined) return UpdateStatus.Ignored;
@@ -166,21 +181,10 @@ export class TelegramUpdateHandler {
       this.#person.reply(message, NOT_USABLE[said.unusable]);
       return UpdateStatus.Ignored;
     }
-    try {
-      const refusal = await recordAnswer(this.app, pause, { reply: said.text }, message, trace);
-      if (refusal === undefined) return UpdateStatus.Applied;
-      this.#person.reply(message, refusal.text);
-      return refusal.status;
-    } catch (error) {
-      this.#person.replyDelayed(message, notNowIn(error));
-      throw error;
-    }
+    await recordAnswer(this.app, pause, { reply: said.text }, message, trace);
+    return UpdateStatus.Applied;
   }
 }
-
-/** What the person is told of an answer another instance may take; `undefined` for any other failure. */
-const notNowIn = (error: unknown): string | undefined =>
-  error instanceof NotPossibleNowError ? error.text : undefined;
 
 interface Button {
   readonly pauseId: string;

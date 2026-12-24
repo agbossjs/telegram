@@ -13,6 +13,7 @@ const INBOUND: Readonly<Record<UpdateStatus, ChannelInboundOutcome>> = {
   [UpdateStatus.Settled]: "ignored",
   [UpdateStatus.Ignored]: "ignored",
   [UpdateStatus.Refused]: "unauthorized",
+  [UpdateStatus.Unconfirmed]: "failed",
 };
 
 export const inboundOutcomeOf = (status: UpdateStatus): ChannelInboundOutcome => INBOUND[status];

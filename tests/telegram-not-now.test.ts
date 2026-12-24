@@ -1,9 +1,9 @@
 /**
- * An answer this instance cannot take now and another one may (`mayPass`): during a rolling deployment the pause's channel may be
- * another build's. It is kept at Telegram and tried again for a while, the person is told, and nobody else waits for it.
+ * An answer nobody can check now and that may be taken soon (`mayPass`): during a rolling deployment the pause's channel may be
+ * another build's. It is kept at Telegram and tried again for five minutes, the person is told, and nobody else waits for it.
  */
-import { ExecutionError } from "@agboss/core";
-import { minutes, seconds } from "@agboss/core/units";
+import { ExecutionError, PauseError } from "@agboss/core";
+import { seconds } from "@agboss/core/units";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   startTelegramPolling,
@@ -21,8 +21,9 @@ vi.mock("@agboss/core", async (importOriginal) => ({
 }));
 
 const NOT_NOW =
-  "Not possible right now, so your answer is not recorded yet. It is tried again for some minutes. If nothing changes here, please answer again.";
-const LOST_TAP = "Your answer was not recorded. Please press the button again.";
+  "We could not check your answer yet. We keep trying for a few minutes and it may still count; you need not answer again.";
+const UNCONFIRMED = "We could not confirm your answer. Look at the card before you answer again.";
+const CHECKING = "Your answer is being checked.";
 const PAUSE_C = "cccccccccccccccccccccccccccccccc";
 const running: TelegramPollingHandle[] = [];
 let world: World;
@@ -117,19 +118,24 @@ describe("polling keeps an answer another instance may take", () => {
     expect(other.tries).toBe(8);
   });
 
-  it("gives it up after 15 minutes: confirmed, logged, counted as failed, and the person is asked to answer again", async () => {
+  it("lets it go after five minutes: confirmed, logged, counted as failed, and the person reads the second text", async () => {
     anotherBuildHasA();
     world.telegram.enqueue(approve(7, PAUSE_A));
-    poll();
+    const one = world.instance();
+    running.push(startTelegramPolling(one.app, { channel: CHANNEL }));
     await turn();
-    await pass(minutes(15) / 1000 - 1);
+    await pass(299);
     expect(messages()).toStrictEqual([]);
     expect(world.telegram.confirmedOffset).toBe(0);
     await pass(31);
-    expect(messages()).toStrictEqual([LOST_TAP]);
+    expect(toasts()).toStrictEqual([NOT_NOW]);
+    expect(messages()).toStrictEqual([UNCONFIRMED]);
     expect(world.telegram.confirmedOffset).toBe(8);
     expect(reports).toStrictEqual(["failed"]);
     expect(answered()).toStrictEqual([]);
+    expect(one.logger.errors.map((entry) => entry.code)).toStrictEqual([
+      "telegram.answer-unconfirmed",
+    ]);
   });
 
   it("gives it up sooner when a full batch waits behind it, but not at its first try", async () => {
@@ -142,7 +148,7 @@ describe("polling keeps an answer another instance may take", () => {
     await turn();
     expect(messages()).toStrictEqual([]);
     await pass(1);
-    expect(messages()).toStrictEqual([LOST_TAP]);
+    expect(messages()).toStrictEqual([UNCONFIRMED]);
     expect(answered()).toStrictEqual([PAUSE_B]);
   });
 
@@ -174,23 +180,94 @@ describe("polling keeps an answer another instance may take", () => {
   });
 });
 
+function listening() {
+  const { app, logger } = world.instance();
+  const listener = telegramWebhookListener(app, { secretToken: SECRET, channel: CHANNEL });
+  const post = (update: object) =>
+    listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
+  return { listener, logger, post, deliver: () => post(approve(7, PAUSE_A)) };
+}
+
 describe("the webhook asks Telegram for such an answer again", () => {
   it("with a 500, telling the person once; the redelivery is recorded once", async () => {
     const other = anotherBuildHasA();
-    const listener = telegramWebhookListener(world.instance().app, {
-      secretToken: SECRET,
-      channel: CHANNEL,
-    });
-    const deliver = () =>
-      listener.statusOf({
-        headers: { [SECRET_HEADER]: SECRET },
-        body: JSON.stringify(approve(7, PAUSE_A)),
-      });
+    const { deliver, listener } = listening();
     expect([await deliver(), await deliver()]).toStrictEqual([500, 500]);
     await listener.settled();
     expect(toasts()).toStrictEqual([NOT_NOW]);
     other.isOther = false;
     expect([await deliver(), await deliver()]).toStrictEqual([200, 200]);
     expect(answered()).toStrictEqual([PAUSE_A]);
+  });
+
+  it("until five minutes after the first delivery: then a 200, an error in the log, and the second text, once each", async () => {
+    anotherBuildHasA();
+    const { deliver, listener, logger } = listening();
+    expect(await deliver()).toBe(500);
+    await world.clock.advance(seconds(299));
+    expect(await deliver()).toBe(500);
+    await world.clock.advance(seconds(1));
+    expect([await deliver(), await deliver()]).toStrictEqual([200, 200]);
+    await listener.settled();
+    expect(toasts()).toStrictEqual([NOT_NOW]);
+    expect(messages()).toStrictEqual([UNCONFIRMED]);
+    expect(logger.errors.filter((one) => one.code === "telegram.answer-unconfirmed")).toHaveLength(
+      1,
+    );
+  });
+
+  it("a store that fails for five minutes too: the tap is told nothing that may be false", async () => {
+    world.board.fail(new Error("store down"), Infinity);
+    const { deliver, listener } = listening();
+    expect(await deliver()).toBe(500);
+    await world.clock.advance(seconds(301));
+    expect(await deliver()).toBe(200);
+    await listener.settled();
+    expect(toasts()).toStrictEqual([CHECKING]);
+    expect(messages()).toStrictEqual([UNCONFIRMED]);
+  });
+
+  it("a store that fails and then a build without the channel: the person reads that the answer may still count", async () => {
+    world.board.fail(new Error("store down"));
+    const { deliver, listener } = listening();
+    expect(await deliver()).toBe(500);
+    anotherBuildHasA();
+    expect([await deliver(), await deliver()]).toStrictEqual([500, 500]);
+    await listener.settled();
+    expect(toasts()).toStrictEqual([CHECKING]);
+    expect(messages()).toStrictEqual([NOT_NOW]);
+  });
+
+  it("a permit that failed says nothing of the person: it may still count", async () => {
+    const cause = new Error("the directory is down");
+    world.board.fail(new PauseError.PermissionDenied({ message: "permitAnswer failed", cause }));
+    const { deliver, listener } = listening();
+    expect([await deliver(), await deliver()]).toStrictEqual([500, 200]);
+    await listener.settled();
+    expect(toasts()).toStrictEqual([NOT_NOW]);
+    expect(answered()).toStrictEqual([PAUSE_A]);
+  });
+
+  it("a reply whose card cannot be looked up is told so in the end; one to a person's message is nobody's answer", async () => {
+    world.board.failListings(Infinity);
+    const { post, listener } = listening();
+    const answer = reply({ updateId: 1, fromId: 1001, text: "yes", replyTo: 300 });
+    const chatter = reply({ updateId: 2, fromId: 1001, text: "yes", replyTo: 301 });
+    const replied = { message_id: 301, from: { id: 7, is_bot: false } };
+    const toPerson = { ...chatter, message: { ...chatter.message, reply_to_message: replied } };
+    expect([await post(answer), await post(toPerson)]).toStrictEqual([500, 200]);
+    await world.clock.advance(seconds(301));
+    expect(await post(answer)).toBe(200);
+    await listener.settled();
+    expect(messages()).toStrictEqual([UNCONFIRMED]);
+  });
+});
+
+describe("the texts of an answer nobody could confirm", () => {
+  it("fit a toast, and say neither that it was not taken nor to press again", () => {
+    for (const text of [NOT_NOW, UNCONFIRMED, CHECKING]) {
+      expect(text.length).toBeLessThanOrEqual(200);
+      expect(text).not.toMatch(/not (?:taken|recorded|accepted)|press|refused|try again/iu);
+    }
   });
 });

@@ -1,23 +1,18 @@
 import type { ChannelInboundOutcome, Clock } from "@agboss/core";
-import { minutes, seconds } from "@agboss/core/units";
+import { seconds } from "@agboss/core/units";
 import { measureInbound, type InboundSource } from "../update/inbound-report.js";
 import type { TelegramUpdate } from "../update/telegram-update.js";
 
-/** How long an update fails before it is given up with no proof that the store takes answers. */
-const PATIENCE = minutes(5);
-/** How long an answer another instance may take is tried again: a rolling deployment ends within it, or the person answers again. */
-const NOT_NOW_PATIENCE = minutes(15);
 /** The longest wait between two tries of such an answer. */
 const MAX_RETRY = seconds(30);
 
 interface Held {
   readonly report: (outcome: ChannelInboundOutcome) => void;
-  /** When it failed first, on the monotonic clock, and how many answers were recorded until then. */
-  readonly since: number;
+  /** How many answers were recorded until it failed first. */
   readonly recordedBefore: number;
   /** It failed again after somebody else's answer was recorded: the fault is its own, not the store's. */
   isOwnFault: boolean;
-  /** Only this instance cannot take it (`NotPossibleNowError`): the store and everybody else's answers are well. */
+  /** Nobody can check it now (`NotPossibleNowError`): the store and everybody else's answers are well. */
   isNotNow: boolean;
   tries: number;
   /** When it is tried again, on the monotonic clock. */
@@ -45,7 +40,6 @@ export class HeldUpdates {
     const now = this.#clock.monotonicNow();
     const held = this.#held.get(updateId) ?? {
       report,
-      since: now,
       recordedBefore: this.#recorded,
       isOwnFault: false,
       isNotNow,
@@ -59,7 +53,7 @@ export class HeldUpdates {
     this.#held.set(updateId, held);
   }
 
-  /** It is only this instance that cannot take the update: nobody else's answer has to wait for it. */
+  /** Only this update cannot be checked now: nobody else's answer has to wait for it. */
   isNotNow({ updateId }: TelegramUpdate): boolean {
     return this.#held.get(updateId)?.isNotNow === true;
   }
@@ -70,28 +64,13 @@ export class HeldUpdates {
     return held?.isNotNow === true && this.#clock.monotonicNow() < held.retryAt;
   }
 
-  /** It was tried again for as long as it makes sense. */
-  isExhausted({ updateId }: TelegramUpdate): boolean {
-    const held = this.#held.get(updateId);
-    return held?.isNotNow === true && this.#clock.monotonicNow() - held.since >= NOT_NOW_PATIENCE;
-  }
-
   ended({ updateId }: TelegramUpdate): void {
     this.#held.delete(updateId);
   }
 
-  /**
-   * Whether an update that holds up the rest is to be given up. An outage passes, and nothing is dropped in one: either
-   * the store recorded somebody else's answer meanwhile, or it answers now and the update has failed for five minutes.
-   */
-  async isHopeless(
-    { updateId }: TelegramUpdate,
-    isStoreUp: () => Promise<boolean>,
-  ): Promise<boolean> {
-    const held = this.#held.get(updateId);
-    if (held === undefined) return false;
-    if (held.isOwnFault) return true;
-    return this.#clock.monotonicNow() - held.since >= PATIENCE && (await isStoreUp());
+  /** The store took somebody else's answer since the update failed first: an outage would have failed that one too. */
+  isOwnFault({ updateId }: TelegramUpdate): boolean {
+    return this.#held.get(updateId)?.isOwnFault === true;
   }
 
   /** What still fails is counted so. */

@@ -127,8 +127,7 @@ describe("an update that failed is never confirmed", () => {
 });
 
 const STRANGER = 666;
-const LOST_TAP = "Your answer was not recorded. Please press the button again.";
-const LOST_REPLY = "Your answer was not recorded. Please send it again.";
+const UNCONFIRMED = "We could not confirm your answer. Look at the card before you answer again.";
 /** A message nobody has to answer. */
 const chatter = (updateId: number) => ({
   update_id: updateId,
@@ -153,11 +152,9 @@ const failFor = (fromId: number): (() => void) => {
   };
   return () => (isFailing = false);
 };
-/** The people who were told that their answer is lost. */
+/** The people who were told that nobody could confirm their answer. */
 const told = () =>
-  world.telegram.sent
-    .map((one) => one.params.text)
-    .filter((text) => text === LOST_TAP || text === LOST_REPLY);
+  world.telegram.sent.map((one) => one.params.text).filter((text) => text === UNCONFIRMED);
 
 describe("one update that always fails does not stop the bot: it is given up once the batch behind it is full", () => {
   it("after five minutes, when nobody else answered meanwhile; those behind it are then served", async () => {
@@ -173,10 +170,10 @@ describe("one update that always fails does not stop the bot: it is given up onc
     await pass(40);
     expect(answered()).toStrictEqual([PAUSE_B]);
     expect(world.telegram.confirmedOffset).toBe(102);
-    expect(told()).toStrictEqual([LOST_TAP]);
+    expect(told()).toStrictEqual([UNCONFIRMED]);
     expect(reports.filter((outcome) => outcome === "failed")).toHaveLength(1);
     expect(
-      one.logger.entries.filter((entry) => entry.code === "telegram.update-given-up"),
+      one.logger.entries.filter((entry) => entry.code === "telegram.answer-unconfirmed"),
     ).toHaveLength(1);
   });
 
@@ -192,21 +189,22 @@ describe("one update that always fails does not stop the bot: it is given up onc
     expect(told()).toStrictEqual([]);
     await pass(1);
     expect(answered()).toStrictEqual([PAUSE_C, PAUSE_B]);
-    expect(told()).toStrictEqual([LOST_TAP]);
+    expect(told()).toStrictEqual([UNCONFIRMED]);
   });
 
-  it("not while there is room behind it: it is tried for as long as it fails, and recorded in the end", async () => {
-    const mend = failFor(STRANGER);
+  it("after five minutes when there is room behind it too: the vendor's updates are not tried for ever", async () => {
+    failFor(STRANGER);
     world.telegram.enqueue(approve(1, PAUSE_A, STRANGER));
     world.telegram.enqueue(approve(2, PAUSE_C));
     chat(3, 97);
     poll();
     await turn();
-    await pass(900);
+    await pass(299);
     expect(told()).toStrictEqual([]);
-    mend();
-    await pass(30);
-    expect(answered()).toStrictEqual([PAUSE_C, PAUSE_A]);
+    await pass(31);
+    expect(told()).toStrictEqual([UNCONFIRMED]);
+    expect(answered()).toStrictEqual([PAUSE_C]);
+    expect(world.telegram.confirmedOffset).toBe(100);
   });
 
   it("one that failed once and is then recorded is not given up, however full the batch", async () => {
@@ -231,10 +229,10 @@ describe("one update that always fails does not stop the bot: it is given up onc
     await turn();
     await pass(400);
     expect(answered()).toStrictEqual([PAUSE_B]);
-    expect(told()).toStrictEqual([LOST_TAP, LOST_TAP]);
+    expect(told()).toStrictEqual([UNCONFIRMED, UNCONFIRMED]);
   });
 
-  it("a person who replied is asked to send it again", async () => {
+  it("a person who replied reads it under the reply", async () => {
     world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:300" });
     failFor(STRANGER);
     world.telegram.enqueue(reply({ updateId: 1, fromId: STRANGER, text: "yes", replyTo: 300 }));
@@ -242,7 +240,7 @@ describe("one update that always fails does not stop the bot: it is given up onc
     poll();
     await turn();
     await pass(330);
-    expect(told()).toStrictEqual([LOST_REPLY]);
+    expect(told()).toStrictEqual([UNCONFIRMED]);
     expect(world.telegram.sent[0]?.params.reply_parameters).toMatchObject({ message_id: 501 });
   });
 });

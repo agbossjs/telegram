@@ -238,7 +238,7 @@ describe("a duplicate answer is idempotent", () => {
     await send(listener, approve(2, PAUSE_A, 1002), SECRET);
     expect(world.board.answered).toHaveLength(1);
     expect(world.telegram.callsOf("answerCallbackQuery")[1]?.params.text).toBe(
-      "This request was already answered. This click or reply changed nothing.",
+      "This request was already answered.",
     );
   });
 

@@ -37,7 +37,7 @@ export function startTelegramPolling(
   const clock = app.resolve(Clock);
   const log = new TelegramLog(app.resolve(Logger), clock);
   const client = app.resolve(TelegramApiClient);
-  const updates = new TelegramUpdateHandler(app, client, log, options);
+  const updates = new TelegramUpdateHandler(app, client, log, options, true);
   const lease = new LeaderLease(
     app.resolve(RateLimitRepository),
     app.resolve(TelegramSettings).botKey,

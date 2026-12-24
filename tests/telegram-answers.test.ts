@@ -144,7 +144,7 @@ describe("only a person answers", () => {
   });
 });
 
-const ANSWERED = "This request was already answered. This click or reply changed nothing.";
+const ANSWERED = "This request was already answered.";
 const CLOSED = "This request is closed.";
 const UNREAD = "I could not read that as an answer.";
 const UNFIT = "This request does not take that answer.";
@@ -250,7 +250,7 @@ describe("an acknowledgement means the answer is recorded", () => {
     const { send } = listen(world);
     const tap = approve(1, PAUSE_A);
     expect([await send(tap), await send(tap), await send(tap)]).toStrictEqual([500, 500, 200]);
-    expect(toasts(world)).toStrictEqual(["Not recorded yet. It will be tried again."]);
+    expect(toasts(world)).toStrictEqual(["Your answer is being checked."]);
     expect(world.telegram.sent.map((one) => one.params)).toMatchObject([
       { chat_id: "100", text: "Recorded.", reply_parameters: { message_id: 101 } },
     ]);

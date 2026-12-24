@@ -1,14 +1,9 @@
 import { PauseClosedReason } from "@agboss/core";
-import {
-  channelRefusalOf,
-  ChannelRefusalReason,
-  type ChannelRefusal,
-} from "@agboss/core/channel-transport";
-import { NotPossibleNowError } from "./not-possible-now-error.js";
+import { ChannelRefusalReason, type ChannelRefusal } from "@agboss/core/channel-transport";
 import type { UnusableReply } from "./typed-text.js";
 import { UpdateStatus } from "./update-status.js";
 
-/** An answer that was not recorded and never will be, however often it is delivered: how it ends, and what the person is told. */
+/** An answer no further try would change: how it ends, and what the person is told. */
 export interface AnswerRefusal {
   readonly status: Exclude<UpdateStatus, UpdateStatus.Applied>;
   readonly text: string;
@@ -52,29 +47,32 @@ const TEXT: Readonly<Record<RefusedForGood, string>> = {
     "Your answer was not recorded: this run has reached one of its limits.",
 };
 
-/** Told at the first try: a toast on the button takes 200 characters. */
-const NOT_NOW =
-  "Not possible right now, so your answer is not recorded yet. It is tried again for some minutes. If nothing changes here, please answer again.";
+/** Told at the first such failure: a toast on the button takes 200 characters. */
+export const MAY_STILL_COUNT =
+  "We could not check your answer yet. We keep trying for a few minutes and it may still count; you need not answer again.";
 
-/** A repeat, the vendor's or a person's, of an answer that was recorded, or another person's answer that came later: neither is taken. */
+/** An answer nobody could confirm in time. It may be recorded all the same, so this never says that it was not. */
+export const UNCONFIRMED: AnswerRefusal = {
+  status: UpdateStatus.Unconfirmed,
+  text: "We could not confirm your answer. Look at the card before you answer again.",
+};
+
+/**
+ * A repeat of an answer that was recorded, or another person's answer that came later. It may be the very answer that counts, whose
+ * first delivery failed after it was recorded, and a stranger may read it: it says neither that this one changed nothing nor who answered.
+ */
 const ANSWERED: AnswerRefusal = {
   status: UpdateStatus.Duplicate,
-  text: "This request was already answered. This click or reply changed nothing.",
+  text: "This request was already answered.",
 };
 
 function textOf(reason: RefusedForGood, expected: ChannelRefusal["expected"]): string {
   return expected === undefined ? TEXT[reason] : `${TEXT[reason]} Please write ${expected}.`;
 }
 
-/**
- * The core's refusal of an answer that no repeat can mend; `undefined` for a failure that one may (a store that is down). Throws
- * `NotPossibleNowError` for an answer another instance may take: such a refusal is never acknowledged.
- */
-export function refusalOf(error: unknown): AnswerRefusal | undefined {
-  const refusal = channelRefusalOf(error);
-  if (refusal === undefined) return undefined;
-  const { reason, closedAs, expected } = refusal;
-  if (reason === ChannelRefusalReason.NotPossibleNow) throw new NotPossibleNowError(NOT_NOW);
+/** What the core's refusal means for the update and the person. */
+export function answerRefusalOf({ reason, closedAs, expected }: ChannelRefusal): AnswerRefusal {
+  if (reason === ChannelRefusalReason.NotPossibleNow) return UNCONFIRMED;
   if (closedAs === PauseClosedReason.Answered) return ANSWERED;
   return { status: STATUS[reason], text: textOf(reason, expected) };
 }
