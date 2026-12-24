@@ -11,6 +11,7 @@ import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import type { Instance } from "./support/stack.js";
 import { reply } from "./support/updates.js";
 import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { escapeHtml } from "../src/channel/card-text.js";
 
 // #1571: the hold policy's ask for a node's missing required input — a pause of the built-in HoldMissingInputTask
 // that a person answers with the value, in words, as a reply to the card
@@ -110,7 +111,8 @@ describe("the ask for a missing input (HoldMissingInputTask, #1571)", () => {
     expect(await post(listener, answer(1, "hm, let me think"))).toBe(200);
     expect(await pending()).toBe(1);
     expect(world.telegram.sent.at(-1)?.params.text).toBe(
-      `I could not read that as an answer. Please write ${INPUT.expectedReply}.`,
+      // as Telegram takes it: with parse_mode HTML a bare `<` is refused
+      `I could not read that as an answer. Please write ${escapeHtml(INPUT.expectedReply)}.`,
     );
     expect(await post(listener, answer(2, REPLY))).toBe(200);
     expect(world.board.seen.at(-1)).toStrictEqual(RESUMED);
