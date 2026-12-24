@@ -210,4 +210,29 @@ describe("small guards", () => {
       "telegram.answer-callback-failed|answerCallbackQuery failed: 400",
     ]);
   });
+
+  it("a person whose toast fails is told under the card: another instance may have given the one Telegram takes", async () => {
+    const { world, listener, send } = setup();
+    world.board.refuse("1001");
+    world.telegram.failOnce("answerCallbackQuery", 400, "query is too old");
+    expect(await send(approve(1, PAUSE_A, 1001))).toBe(200);
+    await listener.settled();
+    expect(world.telegram.callsOf("sendMessage").map((one) => one.params)).toMatchObject([
+      {
+        chat_id: "100",
+        reply_parameters: { message_id: 101 },
+        text: "You may not answer this request.",
+      },
+    ]);
+  });
+
+  it("a failed toast that only stops the spinner is not said again", async () => {
+    const { world, listener, send } = setup();
+    world.board.fail(new Error("store down"));
+    world.telegram.failOnce("answerCallbackQuery", 400, "query is too old");
+    expect(await send(approve(1, PAUSE_A, 1001))).toBe(500);
+    await listener.settled();
+    expect(world.telegram.callsOf("answerCallbackQuery")).toHaveLength(1);
+    expect(world.telegram.callsOf("sendMessage")).toStrictEqual([]);
+  });
 });

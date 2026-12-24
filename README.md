@@ -196,7 +196,7 @@ When the webhook or the poller starts, it looks at the chats it knows: the `chat
 
 `TelegramNoticeMemory` keeps, per pod, at most 10,000 `deliveryId` values and, for a replacing `send` only, the message of each pause the pod sent. It is not read to find a card to edit: notices use the event's `externalRef`. A pod that restarts forgets both, so a repeated notice edits the card once more, harmlessly.
 
-The webhook and the poller remember in their own process, too, which updates were handled (10,000), since when an answer has been failing, and who was told. After a restart or on another instance an answer may be tried for five minutes again and a person may read the same words twice. No answer is recorded twice for it, because the core records one answer for each pause.
+The webhook and the poller remember in their own process, too, which updates were handled (10,000), since when an answer has been failing, and who was told. After a restart or on another instance an answer may be tried for five minutes again and a person may read the same words twice. No answer is recorded twice for it, because the core records one answer for each pause. Telegram takes one pop-up for each tap and none for an old one, so when a pop-up fails its text is sent as a message under the card.
 
 A message is read as it was when Telegram first delivered it. When an answer waits to be tried again, the package does not ask whether the person has edited or deleted the reply meanwhile, so the first words count.
 

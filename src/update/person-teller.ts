@@ -28,7 +28,10 @@ export class PersonTeller {
     private readonly log: TelegramLog,
   ) {}
 
-  /** A toast on the tapped button. Telegram takes one per tap: a tap that had its toast is told by a message under the card. */
+  /**
+   * A toast on the tapped button. Telegram takes one per tap, and none for an old one: a tap that had its toast, or whose
+   * toast fails (another instance may have given it), is told by a message under the card.
+   */
   click(click: CallbackQuery, text: string): void {
     if (this.#toasted.has(click.id)) this.#under(click, text);
     else this.#toast(click, text);
@@ -95,6 +98,7 @@ export class PersonTeller {
     this.#track(answerCallback(this.client, click.id, text), (code) => {
       const message = `answerCallbackQuery failed: ${code}`;
       this.log.warn("telegram.answer-callback-failed", message);
+      if (text !== CHECKING) this.#under(click, text); // which only stops the spinner
     });
   }
 
