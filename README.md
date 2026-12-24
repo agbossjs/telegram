@@ -79,7 +79,7 @@ export const telegramServices: ServiceEntry[] = [
 
 ### Where does a card go?
 
-A card goes to the first assignee of the pause that is a chat (a number such as `-1001234567890`, or `@channelname`), else to the `chatId` of `TelegramChannelOptions`. With neither, `send` throws `TelegramChannel: no chatId and no assignee that is a chat`. The card shows the tool call and its input (escaped, cut at 2,000 characters) and the deadline when there is one. Every part has a limit, so a card always fits Telegram's 4,096 characters.
+To ask in a group, set the group's id as the `chatId` of `TelegramChannelOptions` and leave the pause's `assignees` out. To ask one person, assign their numeric user id: it is the id of their private chat with the bot too, so the card goes there. Do not assign a group: only an assignee may answer, a group is no person, and nobody could answer the pause. With neither an assignee that is a chat nor a `chatId`, `send` throws `TelegramChannel: no chatId and no assignee that is a chat`. The card shows the tool call and its input (escaped, cut at 2,000 characters) and the deadline when there is one. Every part has a limit, so a card always fits Telegram's 4,096 characters.
 
 The ask of the core's `HoldMissingInputTask` needs a value, so its card has one line per missing field, with what it means, says what to write (the core's own `expectedReply`: a plain value, or a JSON object of the missing fields) and has no Approve and Reject. The core reads such a reply without a model; one that nobody can read is answered with what it waits for.
 

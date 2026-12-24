@@ -11,7 +11,7 @@ export interface TelegramChoice {
 }
 
 export interface TelegramChannelInit {
-  /** Where cards go when a pause names no assignee: a chat id (`-1001234`) or `@channelname`. */
+  /** Where cards go when a pause names no assignee: a chat id (`-1001234`, a group) or `@channelname`. */
   readonly chatId?: string;
   /** Buttons after Approve and Reject, one row each. */
   readonly choices?: readonly TelegramChoice[];
@@ -37,7 +37,7 @@ export class TelegramChannelOptions {
     this.choices = init.choices ?? [];
   }
 
-  /** Where `assignees` say a card goes: the first assignee that is a chat, else the default chat. */
+  /** Where `assignees` say a card goes: the first one that is a chat (a person's id is their private chat's), else the default chat. */
   chatOf(assignees: readonly string[] | undefined): string {
     const chat = assignees?.find((assignee) => CHAT.test(assignee)) ?? this.chatId;
     if (chat === undefined)
