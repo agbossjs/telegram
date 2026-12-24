@@ -1,12 +1,12 @@
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
-import { PauseClosedReason, PauseError } from "@agboss/core";
+import { PauseClosedReason, PauseError, PauseStatus } from "@agboss/core";
 import { describe, expect, it, vi } from "vitest";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
-import { InFlight } from "../src/webhook/in-flight.js";
+import { InFlight } from "../src/support/in-flight.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
 import { approve, click, reply } from "./support/updates.js";
-import { PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
+import { CHANNEL, PAUSE_A, SECRET, SECRET_HEADER, World } from "./support/world.js";
 
 interface Options {
   allowedChatIds?: number[];
@@ -18,9 +18,13 @@ function setup(options: Options = {}, open = true) {
   const world = new World();
   const one = world.instance();
   if (open) world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
-  const listener = telegramWebhookListener(one.app, { secretToken: SECRET, ...options });
+  const listener = telegramWebhookListener(one.app, {
+    secretToken: SECRET,
+    channel: CHANNEL,
+    ...options,
+  });
   const send = (update: object) =>
-    listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
+    listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: JSON.stringify(update) });
   return { world, one, listener, send };
 }
 
@@ -76,44 +80,32 @@ describe("what a click is checked against, in order", () => {
     expect(world.board.listings).toStrictEqual([]);
   });
 
-  it("asks for the pause across tenants, with its id, and says each outcome in its own words", async () => {
+  it("asks for the pause by its id, whoever's it is, and says each outcome in its own words", async () => {
     const { world, send } = setup();
     await send(approve(1, PAUSE_A));
-    expect(world.board.listings[0]).toStrictEqual({
-      allTenants: true,
-      includePauseIds: true,
-      pauseId: PAUSE_A,
-    });
+    expect(world.board.listings[0]).toStrictEqual({ pauseId: PAUSE_A, channel: CHANNEL });
     await send(approve(2, PAUSE_A));
-    expect(toasts(world)).toStrictEqual([
-      "Recorded.",
-      "This request is already answered or closed.",
-    ]);
+    expect(toasts(world)).toStrictEqual(["Recorded.", "This request was already answered."]);
   });
 
-  it("a listing that shows no pause id is no pause", async () => {
-    const world = new World();
-    const one = world.instance();
-    const hiding = {
-      ...one.app,
-      listPauses: async (query: Parameters<typeof one.app.listPauses>[0]) => {
-        world.board.open({ pauseId: PAUSE_A, tenantId: "t", externalRef: "100:101" });
-        const page = await world.board.listPauses(query);
-        return { items: page.items.map((item) => ({ ...item, pauseId: undefined })) };
-      },
-    };
-    const listener = telegramWebhookListener(hiding, { secretToken: SECRET });
-    const status = await listener.handle({
-      headers: { [SECRET_HEADER]: SECRET },
-      body: JSON.stringify(reply({ updateId: 1, fromId: 1, text: "yes", replyTo: 101 })),
+  it("a card whose pause is closed records nothing, by its button or by a reply, and the tap is told so", async () => {
+    const { world, send } = setup();
+    world.board.open({
+      pauseId: PAUSE_A,
+      tenantId: "tenant-1",
+      externalRef: "100:101",
+      status: PauseStatus.Resolved,
     });
-    expect(status).toBe(200);
-    expect(world.board.seen).toStrictEqual([]);
+    expect(await send(approve(1, PAUSE_A))).toBe(200);
+    expect(await send(reply({ updateId: 2, fromId: 1, text: "yes", replyTo: 101 }))).toBe(200);
+    expect(world.board.answered).toStrictEqual([]);
+    expect(toasts(world)).toStrictEqual(["This request was already answered."]);
   });
 
   it.each([
     [
       "PauseError.Closed",
+      "This request was already answered.",
       () =>
         new PauseError.Closed({
           pauseId: PAUSE_A,
@@ -121,19 +113,22 @@ describe("what a click is checked against, in order", () => {
           reason: PauseClosedReason.Answered,
         }),
     ],
-    ["PauseError.NotPaused", () => new PauseError.NotPaused({ message: "x" })],
-    ["PauseError.UnknownPause", () => new PauseError.UnknownPause({ message: "x" })],
-  ])("%s settles the click", async (_name, make) => {
+    [
+      "PauseError.UnknownPause",
+      "This request is closed.",
+      () => new PauseError.UnknownPause({ message: "x" }),
+    ],
+  ])("%s settles the click", async (_name, text, make) => {
     const { world, send } = setup();
     world.board.fail(make());
     expect(await send(approve(1, PAUSE_A))).toBe(200);
-    expect(toasts(world)).toStrictEqual(["This request is already answered or closed."]);
+    expect(toasts(world)).toStrictEqual([text]);
   });
 
-  it("a wrong respondent is refused: 403 and its own words", async () => {
+  it("a wrong respondent is refused in its own words", async () => {
     const { world, send } = setup();
     world.board.fail(new PauseError.WrongRespondent({ message: "x" }));
-    expect(await send(approve(1, PAUSE_A))).toBe(403);
+    expect(await send(approve(1, PAUSE_A))).toBe(200);
     expect(toasts(world)).toStrictEqual(["You may not answer this request."]);
   });
 });
@@ -174,10 +169,11 @@ describe("what a reply is checked against", () => {
   });
 
   it("an unreadable reply is told so in the thread, in these words; a failure to tell is logged by code", async () => {
-    const { world, one, send } = setup();
+    const { world, one, listener, send } = setup();
     world.board.fail(new PauseError.UninterpretableReply({ message: "x" }));
     world.telegram.failOnce("sendMessage", 403, "bot was blocked");
     expect(await send(say(1))).toBe(200);
+    await listener.settled();
     expect(world.telegram.sent[0]?.params.text).toBe("I could not read that as an answer.");
     expect(one.logger.entries.map((e) => `${e.code}|${e.message}`)).toStrictEqual([
       "telegram.send-failed|sendMessage failed: 403",
@@ -204,7 +200,7 @@ describe("the HTTP side", () => {
   }) {
     const world = new World();
     const one = world.instance();
-    const listener = telegramWebhookListener(one.app, { secretToken: SECRET });
+    const listener = telegramWebhookListener(one.app, { secretToken: SECRET, channel: CHANNEL });
     const req = new IncomingMessage(new Socket());
     req.method = parts.method ?? "POST";
     if (parts.secret !== undefined) req.headers[SECRET_HEADER] = parts.secret;
@@ -223,7 +219,7 @@ describe("the HTTP side", () => {
 
   it("a request that breaks while its body is read is 400, logged without the body, and resumes nothing", async () => {
     const x = exchange({ secret: SECRET, fail: new Error("aborted") });
-    x.listener.handler(x.req, x.res);
+    x.listener.handle(x.req, x.res);
     await x.listener.settled();
     expect(x.writeHead).toHaveBeenCalledExactlyOnceWith(400);
     expect(x.one.logger.entries.map((e) => `${e.code}|${e.message}`)).toStrictEqual([
@@ -234,15 +230,15 @@ describe("the HTTP side", () => {
 
   it("answers 405 and 401 before it reads anything, and writes nothing to a response that is gone", async () => {
     const get = exchange({ method: "GET", secret: SECRET });
-    get.listener.handler(get.req, get.res);
+    get.listener.handle(get.req, get.res);
     await get.listener.settled();
     expect(get.writeHead).toHaveBeenCalledExactlyOnceWith(405);
     const none = exchange({});
-    none.listener.handler(none.req, none.res);
+    none.listener.handle(none.req, none.res);
     await none.listener.settled();
     expect(none.writeHead).toHaveBeenCalledExactlyOnceWith(401);
     const gone = exchange({ secret: SECRET, destroyed: true });
-    gone.listener.handler(gone.req, gone.res);
+    gone.listener.handle(gone.req, gone.res);
     await gone.listener.settled();
     expect(gone.writeHead).not.toHaveBeenCalled();
   });
@@ -257,7 +253,7 @@ describe("the HTTP side", () => {
       unhandled.push(reason);
     };
     process.on("unhandledRejection", watch);
-    x.listener.handler(x.req, x.res);
+    x.listener.handle(x.req, x.res);
     await x.listener.settled();
     await new Promise((resolve) => setImmediate(resolve));
     process.off("unhandledRejection", watch);
@@ -274,8 +270,8 @@ describe("the HTTP side", () => {
         resolve({});
       };
     });
-    const slow = { ...one.app, resume: () => held };
-    const listener = telegramWebhookListener(slow, { secretToken: SECRET });
+    const slow = { ...one.app, enqueueResume: () => held };
+    const listener = telegramWebhookListener(slow, { secretToken: SECRET, channel: CHANNEL });
     const req = new IncomingMessage(new Socket());
     req.method = "POST";
     req.headers[SECRET_HEADER] = SECRET;
@@ -284,7 +280,7 @@ describe("the HTTP side", () => {
     vi.spyOn(res, "end").mockReturnValue(res);
     req.push(JSON.stringify(approve(1, PAUSE_A)));
     req.push(null);
-    listener.handler(req, res);
+    listener.handle(req, res);
     let isSettled = false;
     const settled = listener.settled().then(() => {
       isSettled = true;

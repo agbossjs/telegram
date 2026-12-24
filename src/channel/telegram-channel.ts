@@ -1,4 +1,9 @@
-import type { AwaitReplyOutcome, PauseClosedReason } from "@agboss/core";
+import type {
+  AwaitReplyOutcome,
+  ChannelVerifies,
+  PauseAssignment,
+  PauseClosedReason,
+} from "@agboss/core";
 import { ChannelOutcome } from "@agboss/core";
 import { editMessage, parseRef, refOf, sendMessage, stripButtons } from "../client/bot-methods.js";
 import type { SentMessage } from "../client/bot-methods.js";
@@ -11,9 +16,8 @@ import { TelegramChannelOptions } from "./telegram-channel-options.js";
 import { TelegramNoticeMemory } from "./telegram-notice-memory.js";
 
 /** What `send` is asked, as the transport reads it (a `ChannelAsk` of any target is one). */
-export interface TelegramAsk extends CardSubject {
+export interface TelegramAsk extends CardSubject, PauseAssignment {
   readonly pauseId: string;
-  readonly assignees?: readonly string[];
   readonly replaces?: { readonly pauseId: string };
 }
 
@@ -23,6 +27,9 @@ export interface TelegramNotice extends CardSubject {
   readonly deliveryId: string;
   readonly externalRef?: string;
 }
+
+const closedCard = (event: TelegramNotice, status: string): string =>
+  renderCard(event, { status, isOpen: false });
 
 /**
  * The transport half of a `@Channel`: cards with inline buttons out, status edits back. It is not decorated — a project
@@ -35,6 +42,9 @@ export interface TelegramNotice extends CardSubject {
  * pod is harmless too. A notice with no (or an unreadable) ref edits nothing: no card is guessed.
  */
 export class TelegramChannel {
+  /** What the listeners verify of a person: the chat Telegram says their answer came from. It names no organisation. */
+  readonly verifies: ChannelVerifies = { groups: true };
+
   constructor(
     protected readonly client: TelegramApiClient,
     protected readonly memory: TelegramNoticeMemory,
@@ -46,10 +56,10 @@ export class TelegramChannel {
     if (ask.replaces !== undefined) await this.#takeButtonsOff(ask.replaces.pauseId);
     const sent = await sendMessage(
       this.client,
-      this.options.chatOf(ask.assignees),
-      renderCard(ask),
+      this.options.chatOf(ask),
+      renderCard(ask, { isOpen: true }),
       {
-        keyboard: keyboardOf(ask.pauseId, this.options.choices),
+        keyboard: keyboardOf(ask, this.options.choices),
       },
     );
     this.memory.remember(ask.pauseId, sent);
@@ -60,7 +70,7 @@ export class TelegramChannel {
     event: TelegramNotice & { readonly reason: PauseClosedReason; readonly answer?: unknown },
   ): Promise<void> {
     return this.#once(event, (at) =>
-      editMessage(this.client, at, renderCard(event, closedStatus(event.reason, event.answer))),
+      editMessage(this.client, at, closedCard(event, closedStatus(event.reason, event.answer))),
     );
   }
 
@@ -79,19 +89,19 @@ export class TelegramChannel {
     return this.#once(event, (at) =>
       event.channel === event.previousChannel
         ? this.#keepOpen(event, at, "Reassigned")
-        : editMessage(this.client, at, renderCard(event, "Reassigned to another channel")),
+        : editMessage(this.client, at, closedCard(event, "Reassigned to another channel")),
     );
   }
 
   onPauseAnswerNotTaken(event: TelegramNotice): Promise<void> {
     return this.#once(event, (at) =>
-      editMessage(this.client, at, renderCard(event, "Answer not applied: the run ended first")),
+      editMessage(this.client, at, closedCard(event, "Answer not applied: the run ended first")),
     );
   }
 
   onPauseJoinFailed(event: TelegramNotice & { readonly errorCode: string }): Promise<void> {
     return this.#once(event, (at) =>
-      editMessage(this.client, at, renderCard(event, `Step failed: ${event.errorCode}`)),
+      editMessage(this.client, at, closedCard(event, `Step failed: ${event.errorCode}`)),
     );
   }
 
@@ -100,8 +110,8 @@ export class TelegramChannel {
     return editMessage(
       this.client,
       at,
-      renderCard(event, status),
-      keyboardOf(event.pauseId, this.options.choices),
+      renderCard(event, { status, isOpen: true }),
+      keyboardOf(event, this.options.choices),
     );
   }
 

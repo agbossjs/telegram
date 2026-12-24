@@ -6,7 +6,7 @@ import { TelegramApiError } from "../src/client/telegram-api-error.js";
 import { TelegramSettings } from "../src/client/telegram-settings.js";
 import { CallbackAction, encodeCallback } from "../src/codec/callback-data.js";
 import { telegramWebhookListener } from "../src/webhook/telegram-webhook.js";
-import { SECRET, SECRET_HEADER, PAUSE_A, PAUSE_B, World } from "./support/world.js";
+import { CHANNEL, SECRET, SECRET_HEADER, PAUSE_A, PAUSE_B, World } from "./support/world.js";
 import { approve, click } from "./support/updates.js";
 
 const send = (
@@ -14,7 +14,7 @@ const send = (
   body: unknown,
   secret?: string,
 ) =>
-  listener.handle({
+  listener.statusOf({
     headers: secret === undefined ? {} : { [SECRET_HEADER]: secret },
     body: JSON.stringify(body),
   });
@@ -29,7 +29,11 @@ function setup(
   const one = world.instance();
   world.board.open({ pauseId: PAUSE_A, tenantId: "tenant-1", externalRef: "100:101" });
   world.board.open({ pauseId: PAUSE_B, tenantId: "tenant-2", externalRef: "100:101" });
-  const listener = telegramWebhookListener(one.app, { secretToken: SECRET, ...options });
+  const listener = telegramWebhookListener(one.app, {
+    secretToken: SECRET,
+    channel: CHANNEL,
+    ...options,
+  });
   return { world, one, listener };
 }
 
@@ -51,7 +55,7 @@ describe("webhook authenticity: the secret token, fail closed", () => {
 
   it("a repeated header (an array) is refused", async () => {
     const { world, listener } = setup();
-    const status = await listener.handle({
+    const status = await listener.statusOf({
       headers: { [SECRET_HEADER]: [SECRET, SECRET] },
       body: JSON.stringify(approve(1, PAUSE_A)),
     });
@@ -61,10 +65,10 @@ describe("webhook authenticity: the secret token, fail closed", () => {
 
   it("decides on the secret before it parses the body: a forged non-JSON request is 401, not 400", async () => {
     const { listener } = setup();
-    expect(await listener.handle({ headers: {}, body: "{not json" })).toBe(401);
-    expect(await listener.handle({ headers: { [SECRET_HEADER]: SECRET }, body: "{not json" })).toBe(
-      400,
-    );
+    expect(await listener.statusOf({ headers: {}, body: "{not json" })).toBe(401);
+    expect(
+      await listener.statusOf({ headers: { [SECRET_HEADER]: SECRET }, body: "{not json" }),
+    ).toBe(400);
   });
 
   it("the right secret answers the pause once, as the Telegram user, in the pause's own tenant", async () => {
@@ -82,7 +86,9 @@ describe("webhook authenticity: the secret token, fail closed", () => {
     "a weak secret token %j is refused when the listener is made",
     (weak) => {
       const { one } = setup();
-      expect(() => telegramWebhookListener(one.app, { secretToken: weak })).toThrow(/secretToken/);
+      expect(() =>
+        telegramWebhookListener(one.app, { secretToken: weak, channel: CHANNEL }),
+      ).toThrow(/secretToken/);
     },
   );
 });
@@ -97,7 +103,7 @@ describe("the listener on a real HTTP server (loopback)", () => {
 
   async function serve() {
     const { world, listener } = setup();
-    const server = createServer(listener.handler);
+    const server = createServer(listener.handle);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     closers.push(() => server.close());
     const port = (server.address() as AddressInfo).port;
@@ -120,8 +126,12 @@ describe("the listener on a real HTTP server (loopback)", () => {
   it("an oversized body is 413 and is not run", async () => {
     const world = new World();
     const one = world.instance();
-    const listener = telegramWebhookListener(one.app, { secretToken: SECRET, maxBodyBytes: 64 });
-    const server = createServer(listener.handler);
+    const listener = telegramWebhookListener(one.app, {
+      secretToken: SECRET,
+      channel: CHANNEL,
+      maxBodyBytes: 64,
+    });
+    const server = createServer(listener.handle);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     closers.push(() => server.close());
     const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/`;
@@ -203,10 +213,10 @@ describe("a button is bound to the pause it answers", () => {
     expect(world.board.seen).toHaveLength(1);
   });
 
-  it("a person the target refuses gets 403, a toast that says so, and nothing is recorded", async () => {
+  it("a person the target refuses gets a toast that says so, and nothing is recorded", async () => {
     const { world, listener } = setup();
     world.board.refuse("2002");
-    expect(await send(listener, approve(1, PAUSE_A, 2002), SECRET)).toBe(403);
+    expect(await send(listener, approve(1, PAUSE_A, 2002), SECRET)).toBe(200);
     expect(world.board.answered).toStrictEqual([]);
     expect(world.telegram.callsOf("answerCallbackQuery")[0]?.params.text).toBe(
       "You may not answer this request.",
@@ -226,9 +236,9 @@ describe("a duplicate answer is idempotent", () => {
     const { world, listener } = setup();
     await send(listener, approve(1, PAUSE_A, 1001), SECRET);
     await send(listener, approve(2, PAUSE_A, 1002), SECRET);
-    expect(world.board.seen).toHaveLength(1);
+    expect(world.board.answered).toHaveLength(1);
     expect(world.telegram.callsOf("answerCallbackQuery")[1]?.params.text).toBe(
-      "This request is already answered or closed.",
+      "This request was already answered.",
     );
   });
 
@@ -239,9 +249,7 @@ describe("a duplicate answer is idempotent", () => {
     expect(one.logger.errors.map((entry) => entry.code)).toStrictEqual(["telegram.webhook-failed"]);
     expect(await send(listener, approve(1, PAUSE_A), SECRET)).toBe(200);
     expect(world.board.seen).toHaveLength(2);
-    expect(
-      (await world.board.listPauses({ allTenants: true, pauseId: PAUSE_A })).items,
-    ).toStrictEqual([]);
+    expect(world.board.answered).toHaveLength(1);
   });
 });
 
@@ -277,6 +285,7 @@ describe("secrets never reach a log, an error or a printed object", () => {
     const { world, one, listener } = setup();
     world.telegram.failOnce("answerCallbackQuery", 400, "Bad Request: query is too old");
     await send(listener, approve(1, PAUSE_A), SECRET);
+    await listener.settled();
     expect(one.logger.entries.length).toBeGreaterThan(0);
     for (const secret of [world.telegram.token, SECRET, "refund"])
       expect(one.logger.text).not.toContain(secret);

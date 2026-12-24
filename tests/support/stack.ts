@@ -4,6 +4,7 @@ import { VirtualClock } from "@agboss/core/testing";
 import { TelegramApiClient } from "../../src/client/telegram-api-client.js";
 import { TelegramSettings } from "../../src/client/telegram-settings.js";
 import type { TelegramApp } from "../../src/support/telegram-app.js";
+import type { FakePauses } from "./channel-pauses.setup.js";
 import { FakeTelegram } from "./fake-telegram.js";
 import { FakeRateLimits } from "./fake-leases.js";
 
@@ -23,14 +24,14 @@ export class RecordingLogger extends Logger {
 
 /** One application instance as the transport sees it: the board, and `resolve` over this instance's own parts. */
 export interface Instance {
-  readonly app: TelegramApp;
+  readonly app: TelegramApp & FakePauses;
   readonly client: TelegramApiClient;
   readonly logger: RecordingLogger;
   readonly settings: TelegramSettings;
 }
 
 export function instanceOf(parts: {
-  readonly board: Pick<TelegramApp, "resume" | "listPauses">;
+  readonly board: Pick<TelegramApp, "enqueueResume"> & FakePauses;
   readonly telegram: FakeTelegram;
   readonly clock: VirtualClock;
   readonly limits: FakeRateLimits;
@@ -49,9 +50,9 @@ export function instanceOf(parts: {
     [TelegramApiClient, client],
     [TelegramSettings, settings],
   ]);
-  const app: TelegramApp = {
-    resume: (request, options) => parts.board.resume(request, options),
-    listPauses: (query) => parts.board.listPauses(query),
+  const app: TelegramApp & FakePauses = {
+    enqueueResume: (request, options) => parts.board.enqueueResume(request, options),
+    findPauses: (query) => parts.board.findPauses(query),
     resolve: (token) => {
       const found = known.get(token);
       if (found instanceof token) return found;

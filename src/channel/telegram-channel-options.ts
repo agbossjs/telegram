@@ -1,3 +1,4 @@
+import type { PauseAssignment } from "@agboss/core";
 import { isChoiceKey } from "../codec/callback-data.js";
 
 /** One extra button of a card: a custom answer of an `@ExternalTask` (or a refusal with a reason). */
@@ -11,13 +12,15 @@ export interface TelegramChoice {
 }
 
 export interface TelegramChannelInit {
-  /** Where cards go when a pause names no assignee: a chat id (`-1001234`) or `@channelname`. */
+  /** Where cards go when a pause names no chat to ask: a chat id (`-1001234`, a group) or `@channelname`. */
   readonly chatId?: string;
   /** Buttons after Approve and Reject, one row each. */
   readonly choices?: readonly TelegramChoice[];
 }
 
 const CHAT = /^(-?\d+|@\w+)$/;
+/** A chat by its id: an answer says no other name of the chat it came from. */
+const CHAT_ID = /^-?\d+$/;
 
 /** Where a channel sends and which buttons its cards have; checked once, when it is built. */
 export class TelegramChannelOptions {
@@ -37,11 +40,24 @@ export class TelegramChannelOptions {
     this.choices = init.choices ?? [];
   }
 
-  /** Where `assignees` say a card goes: the first assignee that is a chat, else the default chat. */
-  chatOf(assignees: readonly string[] | undefined): string {
+  /**
+   * Where a card goes: to the first group the pause is for, since only there its members can answer; else to the first assignee
+   * that is a chat (a person's id is their private chat's), else to the default chat.
+   */
+  chatOf({ assignees, assigneeGroups }: PauseAssignment): string {
+    if (assigneeGroups !== undefined) return groupChat(assigneeGroups);
     const chat = assignees?.find((assignee) => CHAT.test(assignee)) ?? this.chatId;
     if (chat === undefined)
       throw new Error("TelegramChannel: no chatId and no assignee that is a chat");
     return chat;
   }
+}
+
+function groupChat(groups: readonly string[]): string {
+  const chat = groups.find((group) => CHAT_ID.test(group));
+  if (chat === undefined)
+    throw new Error(
+      "TelegramChannel: a group is a chat's numeric id (-1001234567890), not its name",
+    );
+  return chat;
 }

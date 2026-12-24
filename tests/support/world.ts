@@ -9,6 +9,8 @@ import { FakeTelegram } from "./fake-telegram.js";
 import { instanceOf } from "./stack.js";
 import type { Instance } from "./stack.js";
 
+/** The `@Channel` whose cards the bot under test posts, as `FakeBoard` names a pause's by default. */
+export const CHANNEL = "refund-telegram";
 export const SECRET = "test-secret-token-0123456789";
 export const SECRET_HEADER = "x-telegram-bot-api-secret-token";
 export const PAUSE_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

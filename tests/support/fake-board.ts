@@ -1,15 +1,19 @@
-import { PauseError, PauseKind, PauseRespondent, PauseStatus } from "@agboss/core";
-import type { ListedPause, ResumeOptions, ResumeRequest } from "@agboss/core";
-import type { AllTenantsQuery } from "../../src/support/telegram-app.js";
+import { PauseClosedReason, PauseError, PauseKind, PauseStatus } from "@agboss/core";
+import type { ResumeOptions, ResumeRequest } from "@agboss/core";
+import type { ChannelPause, ChannelPauseQuery } from "@agboss/core/channel-transport";
 
 /** What a test says of a pause it opens. */
 export interface BoardPause {
   readonly pauseId: string;
   readonly tenantId: string;
   readonly externalRef?: string;
+  /** The `@Channel` it was asked through; default `refund-telegram`. */
+  readonly channel?: string;
+  /** Default: still open. */
+  readonly status?: PauseStatus;
 }
 
-/** One resume as the application saw it. */
+/** One `enqueueResume` as the application saw it. */
 export interface SeenAnswer {
   readonly request: ResumeRequest;
   readonly options: ResumeOptions | undefined;
@@ -21,14 +25,16 @@ export interface SeenAnswer {
  */
 export class FakeBoard {
   readonly seen: SeenAnswer[] = [];
-  readonly listings: AllTenantsQuery[] = [];
+  readonly listings: ChannelPauseQuery[] = [];
   readonly #open = new Map<string, BoardPause>();
   readonly #refused = new Set<string>();
   #gate: Promise<void> | undefined;
   #failures = 0;
   #failure: Error | undefined;
 
-  /** Holds every resume until the returned function is called (an answer in flight). */
+  #listFailures = 0;
+
+  /** Holds every answer until the returned function is called (an answer in flight). */
   hold(): () => void {
     let release: () => void = () => undefined;
     this.#gate = new Promise<void>((resolve) => {
@@ -37,7 +43,12 @@ export class FakeBoard {
     return release;
   }
 
-  /** The next `times` resumes throw `error` (an outage). */
+  /** The next `times` listings fail (the store is down). */
+  failListings(times: number): void {
+    this.#listFailures = times;
+  }
+
+  /** The next `times` answers throw `error` (an outage). */
   fail(error: Error, times = 1): void {
     this.#failure = error;
     this.#failures = times;
@@ -51,21 +62,30 @@ export class FakeBoard {
     this.#refused.add(actorId);
   }
 
-  get answered(): readonly SeenAnswer[] {
-    return this.seen.filter((one) => !this.#open.has(one.request.pauseId));
-  }
+  /** How many pauses one page of a lookup holds, oldest first. */
+  pageSize = Infinity;
 
-  listPauses(query: AllTenantsQuery): Promise<{ items: ListedPause[] }> {
+  /** The answers that were recorded, in order. */
+  readonly answered: SeenAnswer[] = [];
+
+  findPauses(query: ChannelPauseQuery): Promise<{ items: ChannelPause[] }> {
     this.listings.push(query);
+    if (this.#listFailures > 0) {
+      this.#listFailures -= 1;
+      return Promise.reject(new Error("store down"));
+    }
     const found = [...this.#open.values()].filter(
       (one) =>
-        (query.pauseId === undefined || one.pauseId === query.pauseId) &&
+        (query.pauseId === undefined && query.anyStatus !== true
+          ? (one.status ?? PauseStatus.Pending) === PauseStatus.Pending
+          : query.pauseId === undefined || one.pauseId === query.pauseId) &&
+        channelOf(one) === query.channel &&
         (query.externalRef === undefined || one.externalRef === query.externalRef),
     );
-    return Promise.resolve({ items: found.map(listed) });
+    return Promise.resolve({ items: found.slice(0, this.pageSize).map(listed) });
   }
 
-  async resume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {
+  async enqueueResume(request: ResumeRequest, options?: ResumeOptions): Promise<unknown> {
     this.seen.push({ request, options });
     await this.#gate;
     if (this.#failure !== undefined && this.#failures > 0) {
@@ -74,40 +94,44 @@ export class FakeBoard {
     }
     const refusal = this.#refusalOf(request, options);
     if (refusal !== undefined) throw refusal;
-    this.#open.delete(request.pauseId);
+    const pause = this.#open.get(request.pauseId);
+    if (pause !== undefined) this.open({ ...pause, status: PauseStatus.Resolved });
+    this.answered.push({ request, options });
     return {};
   }
 
   /** Why the core would refuse this answer; `undefined` when it records it. */
   #refusalOf(request: ResumeRequest, options?: ResumeOptions): Error | undefined {
-    const actor: unknown = options === undefined ? undefined : Reflect.get(options, "actor");
-    const id: unknown =
-      typeof actor === "object" && actor !== null ? Reflect.get(actor, "id") : undefined;
-    if (this.#open.get(request.pauseId)?.tenantId !== options?.tenantId)
+    const id = actorIdOf(options);
+    const pause = this.#open.get(request.pauseId);
+    if (pause === undefined || pause.tenantId !== options?.tenantId)
       return new PauseError.UnknownPause({ message: "no such pause" });
+    if ((pause.status ?? PauseStatus.Pending) !== PauseStatus.Pending)
+      return new PauseError.Closed({
+        pauseId: pause.pauseId,
+        tenantId: pause.tenantId,
+        reason: PauseClosedReason.Answered,
+      });
     if (typeof id !== "string" || this.#refused.has(id))
       return new PauseError.PermissionDenied({ message: "refused" });
     return undefined;
   }
 }
 
-const listed = (pause: BoardPause): ListedPause => ({
+const actorIdOf = (options: ResumeOptions | undefined): unknown => {
+  const actor: unknown = options === undefined ? undefined : Reflect.get(options, "actor");
+  return typeof actor === "object" && actor !== null ? Reflect.get(actor, "id") : undefined;
+};
+
+const channelOf = (pause: BoardPause): string => pause.channel ?? "refund-telegram";
+
+const listed = (pause: BoardPause): ChannelPause => ({
   pauseId: pause.pauseId,
-  pauseKey: `key-${pause.pauseId.slice(0, 6)}`,
   tenantId: pause.tenantId,
   kind: PauseKind.Approval,
-  respondent: PauseRespondent.Delegate,
-  step: "clerk-agent",
   target: "refund-tool-approval",
-  channel: "refund-telegram",
-  input: { amount: 10 },
-  toolCall: { callId: "call-1", tool: "refund" },
-  trail: [],
-  childExecutionId: undefined,
-  itemIndex: undefined,
-  status: PauseStatus.Pending,
-  rootExecutionId: "root-1",
-  threadId: "thread-1",
+  channel: channelOf(pause),
+  status: pause.status ?? PauseStatus.Pending,
   askedAt: new Date("2026-01-05T09:00:00.000Z"),
   ...(pause.externalRef === undefined ? {} : { externalRef: pause.externalRef }),
 });
