@@ -20,6 +20,9 @@ export interface UpdateHandlerOptions extends PauseScope {
 }
 
 const SEEN_LIMIT = 10_000;
+/** An id no pause has. */
+const NO_PAUSE = "0".repeat(32);
+const LOST_REPLY = "Your answer was not recorded. Please send it again.";
 const NOT_VALID = "This button is not valid.";
 const AMBIGUOUS =
   "More than one open request has this card, so your reply was not recorded. Please use its buttons.";
@@ -64,6 +67,20 @@ export class TelegramUpdateHandler {
       this.#seen.delete(key); // a failure is retried, by Telegram or by the poller
       throw error;
     }
+  }
+
+  /** Whether the application answers a lookup at all: when it does not, a failure says nothing of the update that met it. */
+  async isStoreUp(): Promise<boolean> {
+    return this.#pauses.named(NO_PAUSE).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  /** An update nobody will try again: whoever wrote it is asked to answer again. */
+  giveUp({ callback, message }: TelegramUpdate): void {
+    if (callback !== undefined) this.#person.clickLost(callback);
+    if (message !== undefined) this.#person.reply(message, LOST_REPLY);
   }
 
   /** Resolves when every person has been told what became of their answer: await it before the application closes. */
